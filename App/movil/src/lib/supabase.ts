@@ -54,8 +54,14 @@ let entradaConClave = 0;
 /** Si se acaba de entrar con correo y contrasena (en esta ejecucion de la app). */
 export const entradaConContrasena = () => entradaConClave > 0;
 
-/** Cierra la sesion de la instancia activa. */
-export async function salir() { await activo.auth.signOut(); }
+/** Clave de la copia local de los datos (una por base: la de Ramon y la del amigo no se mezclan). */
+export const claveCopia = () => `simon.copia.${pares[Math.max(0, clientes.indexOf(activo))]?.[0] ?? ''}`;
+
+/** Cierra la sesion de la instancia activa y borra la copia local de sus datos. */
+export async function salir() {
+  await AsyncStorage.removeItem(claveCopia()).catch(() => {});
+  await activo.auth.signOut();
+}
 
 /** Entra con correo y contrasena: prueba cada instancia por orden. */
 export async function entrar(email: string, password: string): Promise<{ error: string | null }> {

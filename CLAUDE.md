@@ -29,7 +29,12 @@ Este archivo se carga solo al abrir una sesión en `D:\Sistema Inversion`. Sirve
 
 ### Comprobaciones antes de dar algo por terminado
 
-Desde `app\movil`: `npx tsc --noEmit` y `npx expo lint` sin errores.
+Desde `app\movil`: `npx tsc --noEmit`, `npx expo lint` sin errores y `npm run pruebas` (pruebas de cálculos en `pruebas/`; todas deben salir bien).
+
+### Git
+
+- Repositorio local en `D:\Sistema Inversion` con remoto **privado** en GitHub (`ramongarrote-cmyk/simon`, rama `main`). Solo código y documentación: el `.gitignore` deja fuera Excel, PDF, `.env`, zips, APK y `Copias`.
+- Commit tras cada cambio y `git push`. Antes de cada commit, comprobar que no entra nada personal.
 
 ### Publicar una versión nueva (APK + web)
 
@@ -49,7 +54,9 @@ Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY 
 
 ### Base de datos
 
-- Migraciones numeradas en `app\supabase` (001 … 040). Cada cambio de esquema = un fichero nuevo `0NN_descripcion.sql`.
+- Migraciones numeradas en `app\supabase` (001 … 041). Cada cambio de esquema = un fichero nuevo `0NN_descripcion.sql`.
+- **Aplicarlas con `app\herramientas\migrar.ps1`** (desde `app\herramientas`: `powershell -ExecutionPolicy Bypass -File .\migrar.ps1 -Ver` para ver qué falta; sin `-Ver` pregunta y aplica, `-Si` sin preguntar). Aplica en las **dos** bases (Ramón y amigo) las que falten según la tabla `migraciones` de cada una.
+- **Copias de seguridad**: `app\herramientas\copia_seguridad.ps1` vuelca cada tabla de `public` de las dos bases a `D:\Sistema Inversion\Copias\aaaa-mm-dd\{ramon,amigo}\<tabla>.json` (guarda las 8 últimas; registro en `Copias\copias.log`). Programada cada domingo a las 11:00 (tarea "SIMon copia de seguridad").
 - Ejecutar SQL con la Supabase CLI (sesión ya iniciada) desde `app\herramientas`:
   ```bash
   npx supabase db query --remote --yes -f q.sql
@@ -81,12 +88,16 @@ Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY 
 - Plusvalías por FIFO desde las órdenes. Dividendos e intereses = rendimientos del capital mobiliario, en el año de **cobro** (los depósitos de dic-2025 vencieron en ene-2026 → renta 2026).
 - Privativo de Ramón = solo MyInvestor anotado "Ramon" (cuenta de la herencia); todo lo demás desde 2017 es ganancial.
 
+### Proyección (`src/app/(tabs)/proyeccion.tsx`)
+
+- El modo "Repitiendo la historia" usa `src/lib/historico.ts` (rentabilidades mensuales en EUR de RV/oro/RF/cash desde 2001-01), generado por `generar_historico.py` en la raíz con las series de `analisis_bateria_msci.py`. Regenerarlo cuando se actualicen los datos de `datos_eur`.
+
 ## Instancia del amigo (dic-2026)
 
 - El amigo de Ramón (titular "Dani") tiene **su propia base de datos** en **su** Supabase (proyecto `ksgvaodluwwlsuhnuyto`), pero usa **la misma web** que Ramón: https://simon-cartera.pages.dev (desde v55).
 - Login multi-instancia (`src/lib/supabase.ts`): `EXPO_PUBLIC_SUPABASE_EXTRA="url|clave_publicable"` en `movil\.env`. Al entrar se prueba la base de Ramón y luego la del amigo; `supabase` es un proxy al cliente activo. Su correo está en la política de Cloudflare Access "Ramon y Dani".
 - **Nunca mezclar**: SQL de su base solo desde `app\herramientas_amigo` (CLI enlazada a su proyecto; Ramón es Developer de su organización); la de Ramón desde `app\herramientas`.
-- **Cada migración nueva hay que aplicarla también en su base** desde `herramientas_amigo` (ver `app\amigo\README.md`).
+- **Cada migración nueva hay que aplicarla también en su base**: `migrar.ps1` lo hace solo (usa `herramientas_amigo`).
 - Tras compilar la web, comprobar que `dist-web` lleva `ztcefurxnjvewjfpqvoi` y `ksgvaodluwwlsuhnuyto`.
 - Su web antigua (proyecto Pages `simon-inversiones` en su cuenta de Cloudflare) ya no se usa.
 

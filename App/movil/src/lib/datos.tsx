@@ -1,8 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState, Platform } from 'react-native';
 import { posiciones as calcPosiciones, pesos as calcPesos } from './calculos';
 import { tapar } from './formato';
 import { useSeguridad } from './seguridad';
-import { supabase, todas } from './supabase';
+import { claveCopia, supabase, todas } from './supabase';
 import type { Activo, Cuenta, Dividendo, DividendoPendiente, InstrumentoPata, Objetivo, Operacion, Plataforma, Titular } from './tipos';
 
 interface Datos {
@@ -21,7 +23,21 @@ interface Datos {
   fPrecio: (activoId: number, v: number) => string;
   /** Cifras ocultas (modo privacidad): solo para que las pantallas se redibujen al cambiar. */
   oculto: boolean;
+  /** Conexion con la base: 'conectando' (aun sin respuesta), 'ok' o 'sin' (la ultima consulta fallo). */
+  conexion: 'conectando' | 'ok' | 'sin';
+  /** Momento (ms) en que se leyeron de la base los datos que se ven; null si aun no hay datos. */
+  actualizado: number | null;
+  /** Lo que se ve es la copia guardada en el dispositivo (todavia no han llegado los datos de la base). */
+  desdeCopia: boolean;
 }
+
+type Estado = Omit<Datos, 'recargar' | 'refrescar' | 'calc' | 'mapaActivos' | 'decimales' | 'fTit' | 'fPrecio' | 'oculto' | 'conexion'>;
+/** Copia local: el estado con los precios como lista (un Map no se guarda en JSON). */
+type Copia = Omit<Estado, 'precios' | 'cargando' | 'error' | 'desdeCopia'> & { precios: [number, { fecha: string; precio: number }][] };
+/** Pasados estos minutos sin actualizar, al volver a la app se recargan los datos solos. */
+const MIN_RECARGA = 10;
+/** Cada cuanto se comprueba la conexion con la base mientras la app esta a la vista. */
+const SEG_LATIDO = 60;
 
 /** Decimales significativos de un numero (tope 6). */
 const decimalesDe = (v: number) => {
@@ -35,10 +51,23 @@ const Ctx = createContext<Datos | null>(null);
 const num = <T extends object>(f: T, campos: (keyof T)[]) => { for (const c of campos) (f as any)[c] = Number((f as any)[c]); return f; };
 
 export function ProveedorDatos({ children }: { children: ReactNode }) {
-  const [estado, setEstado] = useState<Omit<Datos, 'recargar' | 'refrescar' | 'calc' | 'mapaActivos' | 'decimales' | 'fTit' | 'fPrecio' | 'oculto'>>({
+  const [estado, setEstado] = useState<Estado>({
     cargando: true, error: null, activos: [], titulares: [], plataformas: [], cuentas: [], operaciones: [], dividendos: [], pendientes: [],
-    objetivos: [], instrumentos: [], precios: new Map(), config: {},
+    objetivos: [], instrumentos: [], precios: new Map(), config: {}, actualizado: null, desdeCopia: false,
   });
+  const [conexion, setConexion] = useState<Datos['conexion']>('conectando');
+  const hayDatos = useRef(false);   // ya se ve algo (de la base o de la copia)
+  const deBase = useRef(false);     // ya han llegado datos de la base en esta sesion
+
+  // Al abrir: la copia guardada se muestra al momento, hasta que llegan los datos de la base
+  useEffect(() => {
+    AsyncStorage.getItem(claveCopia()).then((txt) => {
+      if (!txt || deBase.current) return;
+      const c = JSON.parse(txt) as Copia;
+      hayDatos.current = true;
+      setEstado((e) => (deBase.current ? e : { ...e, ...c, precios: new Map(c.precios), desdeCopia: true, cargando: true, error: null }));
+    }).catch(() => { /* sin copia: se espera a la base */ });
+  }, []);
 
   const recargar = useCallback(async (silencioso = false) => {
     if (!silencioso) setEstado((e) => ({ ...e, cargando: true, error: null }));
@@ -60,14 +89,20 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
       dividendos.forEach((d) => { num(d, ['bruto', 'retencion', 'gastos', 'liquido']); d.fx_eur = d.fx_eur == null ? null : Number(d.fx_eur); });
       pendientes.forEach((d) => { num(d, ['por_accion', 'cantidad']); d.fx_eur = d.fx_eur == null ? null : Number(d.fx_eur); });
       activos.forEach((a) => { a.ter = a.ter == null ? null : Number(a.ter); });
-      setEstado({
-        cargando: false, error: null, activos, titulares, plataformas, cuentas, operaciones, dividendos, pendientes,
+      const nuevo: Copia = {
+        activos, titulares, plataformas, cuentas, operaciones, dividendos, pendientes,
         objetivos: objetivos.map((o) => num(o, ['peso'])), instrumentos,
-        precios: new Map(ultimos.map((u) => [u.activo_id, { fecha: u.fecha, precio: Number(u.precio) }])),
-        config: Object.fromEntries(config.map((c) => [c.clave, c.valor])),
-      });
+        precios: ultimos.map((u) => [u.activo_id, { fecha: u.fecha, precio: Number(u.precio) }]),
+        config: Object.fromEntries(config.map((c) => [c.clave, c.valor])), actualizado: Date.now(),
+      };
+      deBase.current = true; hayDatos.current = true;
+      setConexion('ok');
+      setEstado({ ...nuevo, precios: new Map(nuevo.precios), cargando: false, error: null, desdeCopia: false });
+      AsyncStorage.setItem(claveCopia(), JSON.stringify(nuevo)).catch(() => { /* sin espacio: se sigue sin copia */ });
     } catch (e: any) {
-      setEstado((s) => ({ ...s, cargando: false, error: String(e?.message ?? e) }));
+      setConexion('sin');
+      // Con datos a la vista (copia o carga anterior) se siguen mostrando; el indicador avisa de que no son actuales
+      setEstado((s) => ({ ...s, cargando: false, error: hayDatos.current ? null : String(e?.message ?? e) }));
     }
   }, []);
 
@@ -95,9 +130,46 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
     await recargar();
   }, [recargar, cotizar]);
 
+  // Latido: mientras la app esta a la vista se comprueba la conexion cada minuto. Si vuelve tras un corte, o al
+  // volver a la app con datos de hace mas de MIN_RECARGA minutos, se recargan solos.
+  const ref = useRef({ conexion, actualizado: estado.actualizado, desdeCopia: estado.desdeCopia });
+  ref.current = { conexion, actualizado: estado.actualizado, desdeCopia: estado.desdeCopia };
+  useEffect(() => {
+    const visible = () => (Platform.OS === 'web' ? typeof document === 'undefined' || document.visibilityState === 'visible' : AppState.currentState === 'active');
+    const latido = async () => {
+      if (!visible()) return;
+      const { error } = await supabase.from('configuracion').select('clave').limit(1);
+      const r = ref.current;
+      if (error) { setConexion('sin'); return; }
+      setConexion('ok');
+      if (r.conexion === 'sin' || r.desdeCopia) recargar(true);
+    };
+    const alVolver = () => {
+      if (!visible()) return;
+      const r = ref.current;
+      if (r.actualizado && Date.now() - r.actualizado > MIN_RECARGA * 60e3) cotizar().then(() => recargar(true));
+      else latido();
+    };
+    const id = setInterval(latido, SEG_LATIDO * 1e3);
+    const web = Platform.OS === 'web' && typeof document !== 'undefined' && typeof window !== 'undefined';
+    const sinRed = () => setConexion('sin');
+    if (web) {
+      document.addEventListener('visibilitychange', alVolver);
+      window.addEventListener('online', latido);
+      window.addEventListener('offline', sinRed);
+      return () => {
+        clearInterval(id);
+        document.removeEventListener('visibilitychange', alVolver);
+        window.removeEventListener('online', latido); window.removeEventListener('offline', sinRed);
+      };
+    }
+    const sub = AppState.addEventListener('change', alVolver);
+    return () => { clearInterval(id); sub.remove(); };
+  }, [recargar, cotizar]);
+
   // Con el modo privacidad, al mostrar u ocultar las cifras cambia el valor del contexto y se redibujan las pantallas
   const { oculto } = useSeguridad();
-  const base = useMemo<Omit<Datos, 'oculto'>>(() => {
+  const base = useMemo<Omit<Datos, 'oculto' | 'conexion'>>(() => {
     const mapaActivos = new Map(estado.activos.map((a) => [a.id, a]));
     const p = calcPosiciones(estado.operaciones, mapaActivos, estado.precios);
     const w = calcPesos(p.posiciones, estado.objetivos);
@@ -118,7 +190,7 @@ export function ProveedorDatos({ children }: { children: ReactNode }) {
     const fPrecio = (id: number, v: number) => fijo(v, decimales.get(id)?.precio ?? 4);
     return { ...estado, recargar, refrescar, mapaActivos, calc: { ...p, ...w }, decimales, fTit, fPrecio };
   }, [estado, recargar, refrescar]);
-  const valor = useMemo<Datos>(() => ({ ...base, oculto }), [base, oculto]);
+  const valor = useMemo<Datos>(() => ({ ...base, oculto, conexion }), [base, oculto, conexion]);
 
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>;
 }

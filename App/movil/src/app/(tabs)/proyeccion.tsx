@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { Alert } from '../../lib/aviso';
 import { Boton, Campo, Chips, COLOR_PATA_TEXTO, Fila, Grafico, marcasTiempo, Pantalla, T, Tarjeta, useTema } from '../../components/ui';
 import { carteraEsperada, HIPOTESIS_DEFECTO, proyectar, type Hipotesis } from '../../lib/analisis';
+import { HISTORICO_MENSUAL } from '../../lib/historico';
 import { useDatos } from '../../lib/datos';
 import { eur, leerNumero, pct } from '../../lib/formato';
 import { supabase } from '../../lib/supabase';
@@ -29,6 +30,8 @@ export default function Proyeccion() {
   const [anios, setAnios] = useState(20);
   const [inflTxt, setInflTxt] = useState('2,5');
   const [real, setReal] = useState(true);
+  // Modelo de rentabilidades: curva normal con las hipotesis, o la historia real remuestreada por bloques de 12 meses
+  const [modelo, setModelo] = useState<'normal' | 'historico'>('normal');
   // Fin de las aportaciones y gasto mensual posterior (clave proyeccion_vida en configuracion)
   const vida = d.config.proyeccion_vida ?? {};
   const [paradaTxt, setParadaTxt] = useState('anio_parada' in vida ? String(vida.anio_parada ?? '') : String(new Date(hoyMs).getFullYear() + 6));
@@ -46,7 +49,7 @@ export default function Proyeccion() {
 
   const inicial = ambito === 'sistema' ? d.calc.total : d.calc.posiciones.reduce((s, p) => s + p.valor, 0);
   const patas = d.calc.patas;
-  const { pesos, mu, sigma, res } = useMemo(() => {
+  const { pesos, mu, sigma, res, resNormal, resHist, anualHist } = useMemo(() => {
     const pesos = Object.fromEntries(patas.map((p) => [p.pata, p.objetivo])) as Record<Pata, number>;
     const h: Hipotesis = {
       rent: Object.fromEntries(PATAS.map((k) => [k, (leerNumero(hip.rent[k]) || 0) / 100])) as Record<Pata, number>,
@@ -56,12 +59,18 @@ export default function Proyeccion() {
     const hoy = new Date(hoyMs);
     const parada = Math.round(leerNumero(paradaTxt));
     const unica = leerUnica(unicaTxt, unicaFechaTxt);
-    const res = proyectar({
+    // Rentabilidad mensual de la cartera en la historia, con los pesos objetivo y rebalanceando cada mes
+    const serieHist = HISTORICO_MENSUAL.RV.map((_, m) => PATAS.reduce((s, k) => s + (pesos[k] ?? 0) * HISTORICO_MENSUAL[k][m], 0));
+    const base = {
       inicial, mensual: leerNumero(mensualTxt) || 0, anios, mu, sigma, inflacion: (leerNumero(inflTxt) || 0) / 100, deflactar: real,
       anioInicio: hoy.getFullYear(), mesInicio: hoy.getMonth() + 1, anioParada: parada > 0 ? parada : null, gasto: leerNumero(gastoTxt) || 0, unica,
-    });
-    return { pesos, mu, sigma, res };
-  }, [patas, hip, real, inflTxt, inicial, mensualTxt, anios, hoyMs, paradaTxt, gastoTxt, unicaTxt, unicaFechaTxt]);
+    };
+    const resNormal = proyectar(base);
+    const resHist = proyectar({ ...base, historico: serieHist });
+    const n = serieHist.length;
+    const anualHist = n ? Math.pow(serieHist.reduce((p, x) => p * (1 + x), 1), 12 / n) - 1 : 0;
+    return { pesos, mu, sigma, res: modelo === 'historico' ? resHist : resNormal, resNormal, resHist, anualHist };
+  }, [patas, hip, real, inflTxt, inicial, mensualTxt, anios, hoyMs, paradaTxt, gastoTxt, unicaTxt, unicaFechaTxt, modelo]);
   const hitos = [5, 10, 15, 20, 25, 30, 35, 40].filter((y) => y <= anios);
   const leerHip = (): Hipotesis => ({
     rent: Object.fromEntries(PATAS.map((k) => [k, (leerNumero(hip.rent[k]) || 0) / 100])) as Record<Pata, number>,
@@ -146,6 +155,11 @@ export default function Proyeccion() {
             : null}
         <Chips opciones={[10, 15, 20, 25, 30, 40].map((y) => ({ valor: y, texto: `${y} años` }))} valor={anios} onCambio={setAnios} />
         <Chips opciones={[{ valor: 1, texto: 'En euros de hoy' }, { valor: 0, texto: 'Nominal' }]} valor={real ? 1 : 0} onCambio={(v) => setReal(v === 1)} />
+        <Chips opciones={[{ valor: 'normal', texto: 'Con las hipótesis' }, { valor: 'historico', texto: `Repitiendo ${HISTORICO_MENSUAL.desde.slice(0, 4)}-${HISTORICO_MENSUAL.hasta.slice(0, 4)}` }]}
+          valor={modelo} onCambio={setModelo} />
+        <T tam={12} suave>{modelo === 'historico'
+          ? `Cada escenario encadena trozos reales de 12 meses seguidos de ${HISTORICO_MENSUAL.desde.slice(0, 4)}-${HISTORICO_MENSUAL.hasta.slice(0, 4)} (con tus pesos objetivo: ${pct(anualHist)} al año de media), así que repite rachas como 2008 o 2022 tal como fueron. Solo puede repetir lo que ya pasó; las hipótesis de abajo no se usan.`
+          : 'Rentabilidades al azar según las hipótesis de abajo (curva normal): las caídas fuertes y seguidas salen menos que en la realidad.'}</T>
         <T tam={13} peso="600">Por pata (%): rentabilidad anualizada esperada · volatilidad anual</T>
         {PATAS.map((k) => (
           <View key={k} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
@@ -196,7 +210,12 @@ export default function Proyeccion() {
           const sin = r.sinDinero > 0 ? ` · sin dinero en ${Math.round(r.sinDinero * 100)} % de los escenarios` : '';
           return <Fila key={y} izq={`${y} años`} sub={`Malo ${eur(r.p10)} · bueno ${eur(r.p90)} · aportado neto ${eur(aportadoFut[y])}${sin}`} der={eur(r.p50)} />;
         })}
-        <T tam={12} suave>1.000 simulaciones mensuales con rentabilidades aleatorias según las hipótesis{real ? ', descontando la inflación' : ''}. Es una horquilla orientativa, no una previsión: cambia las hipótesis para ver su efecto.{hist.length ? ' La parte de la izquierda es tu historia real desde la primera inversión (valor y dinero aportado a fin de cada mes).' : ''}</T>
+        <T tam={13} peso="600">Los dos modelos dentro de {anios} años</T>
+        {([['Con las hipótesis', resNormal[anios]], ['Repitiendo la historia', resHist[anios]]] as const).map(([k, r]) => (
+          <Fila key={k} izq={k} der={eur(r.p50)}
+            sub={`Malo ${eur(r.p10)} · bueno ${eur(r.p90)}${r.sinDinero > 0 ? ` · sin dinero en ${Math.round(r.sinDinero * 100)} %` : ''}`} />
+        ))}
+        <T tam={12} suave>1.000 simulaciones mensuales{modelo === 'historico' ? ' con trozos de la historia real' : ' con rentabilidades aleatorias según las hipótesis'}{real ? ', descontando la inflación' : ''}. Es una horquilla orientativa, no una previsión: cambia las hipótesis para ver su efecto.{hist.length ? ' La parte de la izquierda es tu historia real desde la primera inversión (valor y dinero aportado a fin de cada mes).' : ''}</T>
       </Tarjeta>
     </Pantalla>
   );

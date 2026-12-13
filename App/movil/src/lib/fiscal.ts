@@ -61,12 +61,15 @@ export function perdidasBloqueadas(ops: Operacion[], realizadas: Realizada[], ac
     const recompras = ops.filter((o) => o.activo_id === venta.activo_id && o.tipo === 'compra' && o.motivo === 'normal'
       && o.id !== venta.id && o.fecha >= ini && o.fecha <= fin
       && (o.titular_id === venta.titular_id || o.titular_id === GANANCIAL || venta.titular_id === GANANCIAL));
-    if (!recompras.length) continue;
+    // Los titulos que salen en esta misma venta no son una recompra (comprar y vender con perdida en 2 meses no bloquea)
+    const vendidosDe = new Map<number, number>();
+    for (const r of realizadas) if (r.operacion_id === opId && r.compra_id != null) vendidosDe.set(r.compra_id, (vendidosDe.get(r.compra_id) ?? 0) + r.cantidad);
+    const recomprados = recompras.reduce((s, o) => s + Math.max(0, o.cantidad - (vendidosDe.get(o.id) ?? 0)), 0);
+    if (recomprados <= 1e-6) continue;
     const vendidos = filas.reduce((s, r) => s + r.cantidad, 0);
-    const recomprados = recompras.reduce((s, o) => s + o.cantidad, 0);
     const perdida = filas.reduce((s, r) => s + r.ganancia, 0);
     const f = Math.min(1, recomprados / (vendidos || 1));
-    res.push({ realizada: filas[0], perdida, bloqueada: perdida * f, recompras, meses: m });
+    res.push({ realizada: filas[0], perdida, bloqueada: perdida * f, recompras: recompras.filter((o) => o.cantidad - (vendidosDe.get(o.id) ?? 0) > 1e-6), meses: m });
   }
   return res.sort((x, y) => (x.realizada.fecha_venta < y.realizada.fecha_venta ? 1 : -1));
 }
@@ -175,7 +178,11 @@ export function simularVenta(args: {
   if (ganancia < 0 && !esPlan) {
     const m = mesesRegla(activos.get(activo));
     const ini = sumarMeses(fecha, -m);
-    const compras = ops.filter((o) => o.activo_id === activo && o.tipo === 'compra' && o.motivo === 'normal' && o.fecha >= ini && o.fecha <= fecha);
+    // Compras de los 2 meses (o 1 año) anteriores que siguen en cartera tras esta venta (las que se venden ahora no cuentan)
+    const vendidosDe = new Map<number, number>();
+    for (const x of filas) if (x.compra_id != null) vendidosDe.set(x.compra_id, (vendidosDe.get(x.compra_id) ?? 0) + x.cantidad);
+    const compras = ops.filter((o) => o.activo_id === activo && o.tipo === 'compra' && o.motivo === 'normal' && o.fecha >= ini && o.fecha <= fecha
+      && o.cantidad - (vendidosDe.get(o.id) ?? 0) > 1e-6);
     bloqueo = { meses: m, compras, noRecomprarHasta: sumarMeses(fecha, m) };
   }
   return {

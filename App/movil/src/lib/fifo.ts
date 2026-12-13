@@ -13,6 +13,8 @@ export interface Lote { fecha: string; cantidad: number; coste: number; op?: num
 export interface Realizada {
   activo_id: number; titular_id: number; fecha_venta: string; fecha_compra: string;
   cantidad: number; coste: number; venta: number; ganancia: number; operacion_id: number;
+  /** Compra de la que salen esos titulos (en traspasos, la compra de llegada). */
+  compra_id?: number;
 }
 export interface ResultadoFifo {
   lotes: Map<string, Lote[]>;           // clave `${activo}|${titular}`
@@ -54,7 +56,7 @@ export function fifo(ops: Operacion[], hasta?: string): ResultadoFifo {
       const l = ls[0];
       const q = Math.min(resto, l.cantidad);
       const c = (l.coste * q) / l.cantidad;
-      salen.push({ fecha: l.fecha, cantidad: q, coste: c });
+      salen.push({ fecha: l.fecha, cantidad: q, coste: c, op: l.op });
       l.cantidad -= q; l.coste -= c; resto -= q;
       if (l.cantidad <= 1e-4) ls.shift();
     }
@@ -67,7 +69,7 @@ export function fifo(ops: Operacion[], hasta?: string): ResultadoFifo {
         const v = (Number(o.importe_eur) * l.cantidad) / qt;
         realizadas.push({
           activo_id: o.activo_id, titular_id: o.titular_id, fecha_venta: o.fecha, fecha_compra: l.fecha,
-          cantidad: l.cantidad, coste: l.coste, venta: v, ganancia: v - l.coste, operacion_id: o.id,
+          cantidad: l.cantidad, coste: l.coste, venta: v, ganancia: v - l.coste, operacion_id: o.id, compra_id: l.op,
         });
       }
     }

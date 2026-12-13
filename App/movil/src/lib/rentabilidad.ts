@@ -149,3 +149,42 @@ export function densificarPatrimonio(patri: { fecha: string; valor: number; apor
   // En los puntos conocidos se usa la ganancia del servidor con el aportado de la app (identicos salvo redondeo)
   return res.map((r) => { const p = conocidos.get(r.fecha); return p ? { ...r, valor: r.aportado + (p.valor - p.aportado) } : r; });
 }
+
+export interface SinRebalanceo {
+  desde: string; hasta: string; valorReal: number; valorSin: number; twrReal: number; twrSin: number;
+  pesosReal: Record<Pata, number>; pesosSin: Record<Pata, number>;
+}
+
+/**
+ * Que habria pasado sin rebalancear: desde el primer dia de la serie (con los pesos reales de ese dia), cada pata
+ * rinde lo que rindio de verdad y el dinero nuevo (o retirado) del sistema se reparte siempre a los pesos objetivo;
+ * nunca se vende para volver al objetivo ni se dirige la aportacion a la pata que falta.
+ * Lo comparable con la realidad es el valor final (mismo dinero, mismas fechas) y la TWR.
+ */
+export function sinRebalanceo(serie: Dia[], objetivos: Record<Pata, number>): SinRebalanceo | null {
+  if (serie.length < 2) return null;
+  const sumaObj = PATAS.reduce((s, k) => s + (objetivos[k] ?? 0), 0) || 1;
+  const v = Object.fromEntries(PATAS.map((k) => [k, serie[0].patas[k].valor])) as Record<Pata, number>;
+  let twrSin = 1, twrReal = 1;
+  for (let i = 1; i < serie.length; i++) {
+    const d = serie[i];
+    const antes = PATAS.reduce((s, k) => s + v[k], 0);
+    let despues = 0;
+    for (const k of PATAS) {
+      const r = d.patas[k].rent;
+      v[k] *= 1 + (r != null && Number.isFinite(r) ? r : 0);
+      despues += v[k];
+    }
+    if (antes > 0) twrSin *= despues / antes;
+    if (d.rent != null && Number.isFinite(d.rent)) twrReal *= 1 + d.rent;
+    for (const k of PATAS) v[k] = Math.max(0, v[k] + d.flujo * (objetivos[k] ?? 0) / sumaObj);
+  }
+  const fin = serie.at(-1)!;
+  const valorSin = PATAS.reduce((s, k) => s + v[k], 0);
+  const totalReal = PATAS.reduce((s, k) => s + fin.patas[k].valor, 0) || 1;
+  return {
+    desde: serie[0].fecha, hasta: fin.fecha, valorReal: fin.valor, valorSin, twrReal: twrReal - 1, twrSin: twrSin - 1,
+    pesosReal: Object.fromEntries(PATAS.map((k) => [k, fin.patas[k].valor / totalReal])) as Record<Pata, number>,
+    pesosSin: Object.fromEntries(PATAS.map((k) => [k, valorSin ? v[k] / valorSin : 0])) as Record<Pata, number>,
+  };
+}

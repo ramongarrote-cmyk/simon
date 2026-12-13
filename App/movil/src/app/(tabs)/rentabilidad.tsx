@@ -5,7 +5,7 @@ import { peorCaida } from '../../lib/analisis';
 import { useDatos } from '../../lib/datos';
 import { dividendoEur } from '../../lib/fiscal';
 import { eur, fechaCorta, pct, signo } from '../../lib/formato';
-import { resumen, serieDiaria, xirr, type Dia, type Flujo } from '../../lib/rentabilidad';
+import { resumen, serieDiaria, sinRebalanceo, xirr, type Dia, type Flujo } from '../../lib/rentabilidad';
 import { supabase, todas } from '../../lib/supabase';
 import { NOMBRE_PATA, PATAS, type PuntoEvolucion } from '../../lib/tipos';
 
@@ -106,6 +106,12 @@ export default function Rentabilidad() {
   }, [mensual, patri, evol, d.operaciones, d.mapaActivos, ambito, dividendos]);
 
   const caida = useMemo(() => (dias.length > 1 ? peorCaida(dias) : null), [dias]);
+  // Sistema sin rebalancear: mismo dinero y fechas, cada pata con su rentabilidad real, lo nuevo a los pesos objetivo
+  const sinReb = useMemo(() => {
+    if (mensual || ambito !== 'sistema') return null;
+    const obj = Object.fromEntries(PATAS.map((k) => [k, Number(d.objetivos.find((o) => o.pata === k)?.peso ?? 0)])) as Record<(typeof PATAS)[number], number>;
+    return sinRebalanceo(dias, obj);
+  }, [mensual, ambito, dias, d.objetivos]);
 
   // Mismo dinero, mismas fechas, invertido en la referencia (sin rebalancear en el 60/40)
   const comparacion = useMemo(() => {
@@ -198,6 +204,21 @@ export default function Rentabilidad() {
               der={eur(c.r!.final)} colorDer={dif >= 0 ? t.bien : t.mal} />;
           })}
           <T tam={12} suave>Qué tendrías si el mismo dinero, en las mismas fechas, hubiera ido a la referencia. Referencias: ETF iShares Core MSCI World ({simRV}) y iShares Core Global Aggregate Bond cubierto a euros ({simRF}).</T>
+        </Tarjeta>
+      ) : null}
+
+      {sinReb ? (
+        <Tarjeta titulo="¿Ha aportado el rebalanceo?">
+          <Fila izq={<T peso="600">Con rebalanceo (real)</T>} der={eur(sinReb.valorReal)} sub={`Rentabilidad ${p(sinReb.twrReal)}`} />
+          <Fila izq="Sin rebalancear nunca" der={eur(sinReb.valorSin)} sub={`Rentabilidad ${p(sinReb.twrSin)}`} />
+          <Fila izq="Diferencia" der={signo(sinReb.valorReal - sinReb.valorSin, eur(sinReb.valorReal - sinReb.valorSin))}
+            colorDer={color(sinReb.valorReal - sinReb.valorSin)} sub={`${p(sinReb.twrReal - sinReb.twrSin)} de rentabilidad`} />
+          <T tam={13} peso="600">Pesos hoy</T>
+          {PATAS.map((k) => (
+            <Fila key={k} izq={<T tam={13} color={COLOR_PATA_TEXTO[k]}>{NOMBRE_PATA[k]}</T>}
+              der={<T tam={13}>{pct(sinReb.pesosReal[k])} real · {pct(sinReb.pesosSin[k])} sin rebalancear</T>} />
+          ))}
+          <T tam={12} suave>Desde el {fechaCorta(sinReb.desde)}: cada pata rinde lo que rindió de verdad, pero el dinero nuevo se reparte siempre a los pesos objetivo actuales y nunca se vende para volver a ellos. Con pocos años de datos la diferencia es sobre todo suerte: tómalo como comprobación, no como prueba (los backtests largos lo miden mejor).</T>
         </Tarjeta>
       ) : null}
 

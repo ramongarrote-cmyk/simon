@@ -33,15 +33,40 @@ async function descargarApk(nombre: string) {
   if (!error && data) Linking.openURL(data.signedUrl);
 }
 
+const MESES_NOMBRE = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/**
+ * Patrimonio neto: desde el dia 3 de cada mes, si se usan los saldos (hay alguno anotado) y falta la foto del mes
+ * anterior, devuelve ese mes ('aaaa-mm-01'). Sin ella, sus flujos se juntan con el mes siguiente y se pierde el detalle.
+ */
+function useSaldosPendientes(hoyStr: string) {
+  const [mes, setMes] = useState<string | null>(null);
+  useEffect(() => {
+    const [y, m, dia] = hoyStr.split('-').map(Number);
+    if (dia < 3) return;
+    const anterior = m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01`;
+    Promise.all([
+      supabase.from('pat_saldos').select('mes').limit(1),
+      supabase.from('pat_saldos').select('mes').eq('mes', anterior).limit(1),
+    ]).then(([alguno, ese]) => {
+      if (alguno.error || ese.error) return;   // base sin patrimonio neto: no se avisa
+      if ((alguno.data ?? []).length && !(ese.data ?? []).length) setMes(anterior);
+    });
+  }, [hoyStr]);
+  return mes;
+}
+
 /** Avisos que piden hacer algo: cobros por confirmar, bandas, precios viejos, rebalanceo y 720. */
 export function Avisos() {
   const t = useTema();
   const d = useDatos();
   const [hoyStr] = useState(() => hoy());
   const apk = useApkNueva();
+  const saldosMes = useSaldosPendientes(hoyStr);
   const avisos = useMemo(() => {
     const a: Aviso[] = [];
     if (apk) a.push({ texto: `Hay una versión nueva de la app (v${apk.version}; tienes ${VERSION}). Toca para descargarla e instalarla.`, grave: true, accion: () => descargarApk(apk.nombre) });
+    if (saldosMes) a.push({ texto: `Faltan los saldos de ${MESES_NOMBRE[Number(saldosMes.slice(5, 7)) - 1]} en Patrimonio neto. Toca para anotarlos.`, ruta: '/patrimonio' });
     if (d.pendientes.length) a.push({ texto: `${d.pendientes.length} dividendo${d.pendientes.length > 1 ? 's' : ''} por confirmar: indica lo que te llegó a la cuenta.`, ruta: '/dividendos', grave: true });
     for (const p of fueraDeBanda(d.calc.patas, d.objetivos))
       a.push({ texto: `${NOMBRE_PATA[p.pata]} fuera de banda: ${pct(p.peso)} frente a ${pct(p.objetivo)}. Toca rebalancear.`, ruta: '/sistema', grave: true });
@@ -53,7 +78,7 @@ export function Avisos() {
     const ext = bienesExtranjero(d.operaciones, d.cuentas, d.plataformas, d.mapaActivos, d.precios, d.titulares);
     for (const x of ext) if (x.valores > 50000 || x.cripto > 50000) a.push({ texto: `${x.persona} supera 50.000 € en el extranjero: revisa el Modelo 720/721.`, ruta: '/fiscal', grave: true });
     return a;
-  }, [d, hoyStr, apk]);
+  }, [d, hoyStr, apk, saldosMes]);
 
   if (!avisos.length) return null;
   return (

@@ -216,8 +216,15 @@ export function proyectar(args: {
   inicial: number; mensual: number; anios: number; mu: number; sigma: number; inflacion: number; deflactar: boolean;
   anioInicio: number; mesInicio: number; anioParada: number | null; gasto: number;
   unica?: { anio: number; mes: number; importe: number } | null; caminos?: number;
+  /**
+   * Con esto, en lugar de la curva normal (mu, sigma) se remuestrea la historia: cada camino se monta con bloques de
+   * 'bloque' meses SEGUIDOS de esta serie (rentabilidades mensuales de la cartera), empezando en un mes al azar.
+   * Asi se conservan las rachas reales (2008, 2022...) y las colas gruesas.
+   */
+  historico?: number[] | null; bloque?: number;
 }) {
-  const { inicial, mensual, anios, mu, sigma, inflacion, deflactar, anioInicio, mesInicio, anioParada, gasto, unica, caminos = 1000 } = args;
+  const { inicial, mensual, anios, mu, sigma, inflacion, deflactar, anioInicio, mesInicio, anioParada, gasto, unica, caminos = 1000,
+    historico, bloque = 12 } = args;
   const meses = Math.round(anios * 12);
   // mu = rentabilidad anualizada esperada: el escenario mediano crece exactamente a ese ritmo
   const mM = Math.log(1 + mu) / 12, sM = sigma / Math.sqrt(12);
@@ -233,10 +240,17 @@ export function proyectar(args: {
   const r = rng(12345);
   const normal = () => { const u = Math.max(r(), 1e-12), v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
   const porAnio: number[][] = Array.from({ length: anios + 1 }, () => []);
+  const h = historico && historico.length >= bloque ? historico : null;
   for (let c = 0; c < caminos; c++) {
     let v = inicial; porAnio[0].push(v);
+    let i = 0;   // posicion en la historia (remuestreo por bloques; al final de la serie vuelve al principio)
     for (let m = 1; m <= meses; m++) {
-      if (v > 0) v = Math.max(0, v * Math.exp(mM + sM * normal()) + flujo[m]);
+      let factor: number;
+      if (h) {
+        if ((m - 1) % bloque === 0) i = Math.floor(r() * h.length);
+        factor = 1 + h[i % h.length]; i++;
+      } else factor = Math.exp(mM + sM * normal());
+      if (v > 0) v = Math.max(0, v * factor + flujo[m]);
       if (m % 12 === 0) porAnio[m / 12].push(v / defl(m));
     }
   }

@@ -1,5 +1,6 @@
 import { Tabs } from 'expo-router';
 import { View } from 'react-native';
+import { EstadoConexion } from '../../components/conexion';
 import { LogoPrivacidad } from '../../components/privacidad';
 import { BarraSimon, IntroSimon } from '../../components/simon';
 import { useTema } from '../../components/ui';
@@ -34,6 +35,7 @@ export default function TabsLayout() {
     <View style={{ flex: 1 }}>
       <Tabs backBehavior="history" tabBar={(p) => <BarraSimon {...p} />} screenOptions={{
         headerStyle: { backgroundColor: t.tarjeta }, headerTintColor: t.texto,
+        headerRight: () => <EstadoConexion />,
         headerLeft: () => (
           <View style={{ marginLeft: 14, marginRight: 2 }}>
             <LogoPrivacidad tam={28} version={VERSION} />
