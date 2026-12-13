@@ -196,3 +196,102 @@ export function retencionOrigen(divs: Dividendo[], activos: Map<number, Activo>)
   }
   return { pagada, deducible };
 }
+
+// ---------------------------------------------------------------- Borrador para Renta Web
+export type ClaseTransmision = 'iic' | 'acciones' | 'cripto' | 'otros';
+export const NOMBRE_CLASE: Record<ClaseTransmision, string> = {
+  iic: 'Acciones o participaciones de IIC (fondos y ETF)',
+  acciones: 'Acciones admitidas a negociación',
+  cripto: 'Monedas virtuales',
+  otros: 'Otros valores (ETC y demás)',
+};
+const claseDe = (a?: Activo): ClaseTransmision =>
+  a?.tipo === 'fondo' || a?.tipo === 'etf' ? 'iic' : a?.tipo === 'accion' ? 'acciones' : a?.tipo === 'cripto' ? 'cripto' : 'otros';
+/** Lo que paga un fondo, un ETF o una accion es dividendo; lo demas (depositos, cuentas, crowdfunding...), intereses y otros. */
+const esDividendo = (a?: Activo) => a?.tipo === 'accion' || a?.tipo === 'etf' || a?.tipo === 'fondo' || a?.tipo === 'etc';
+const esExtranjeroIsin = (a?: Activo) => !!a?.isin && !a.isin.startsWith('ES');
+
+export interface ValorRenta {
+  activo: Activo; transmision: number; adquisicion: number; resultado: number;
+  /** Parte de la perdida que la regla de los 2 meses (1 año en fondos) no deja imputar este año (negativa). */
+  noImputable: number; retencion: number; ventas: number;
+}
+export interface RcmRenta { integro: number; retencion: number; gastos: number; cobros: number; activos: string[] }
+export interface BorradorRenta {
+  anio: number; persona: Titular;
+  dividendos: RcmRenta; intereses: RcmRenta;
+  transmisiones: { clase: ClaseTransmision; valores: ValorRenta[]; transmision: number; adquisicion: number; resultado: number }[];
+  extranjero: { rendimientos: number; pagado: number; deducible: number };
+  compensacion: AnioFiscal | null;
+  /** Perdidas pendientes de años anteriores al empezar el año (las que Renta Web deberia traer ya rellenas). */
+  pendientesInicio: { anio: number; importe: number }[];
+  retenciones: number; sinCambio: number;
+}
+
+/**
+ * Datos del año para pasarlos a Renta Web, por persona (lo ganancial al 50 %), en el orden del modelo 100:
+ * capital mobiliario (dividendos / intereses), ganancias por transmisiones agrupadas por valor, doble imposicion
+ * internacional y compensacion de perdidas. Usa los mismos calculos que el resto de Fiscal.
+ */
+export function borradorRenta(args: {
+  anio: number; persona: Titular; ops: Operacion[]; realizadas: Realizada[]; dividendos: Dividendo[];
+  activos: Map<number, Activo>;
+}): BorradorRenta {
+  const { anio, persona, ops, realizadas, dividendos, activos } = args;
+  const delAnio = (f: string) => Number(f.slice(0, 4)) === anio;
+  const vacio = (): RcmRenta => ({ integro: 0, retencion: 0, gastos: 0, cobros: 0, activos: [] });
+  const div = vacio(), inte = vacio();
+  const ext = { rendimientos: 0, pagado: 0, deducible: 0 };
+  let sinCambio = 0;
+  for (const d of dividendos) {
+    if (!delAnio(d.fecha)) continue;
+    const p = partePersona(d.titular_id, persona.id); if (!p) continue;
+    const a = activos.get(d.activo_id), e = dividendoEur(d);
+    if (!e.convertido) sinCambio++;
+    const x = esDividendo(a) ? div : inte;
+    x.integro += e.bruto * p; x.gastos += e.gastos * p; x.cobros++;
+    const nombre = a?.nombre ?? '?'; if (!x.activos.includes(nombre)) x.activos.push(nombre);
+    if (esExtranjeroIsin(a)) {
+      // Retencion anotada en valores extranjeros = pagada en origen (deduccion por doble imposicion, no pago a cuenta)
+      ext.rendimientos += e.bruto * p; ext.pagado += e.retencion * p; ext.deducible += Math.min(e.retencion, e.bruto * 0.19) * p;
+    } else x.retencion += e.retencion * p;
+  }
+
+  const bloq = new Map<number, number>();
+  for (const b of perdidasBloqueadas(ops, realizadas, activos)) bloq.set(b.realizada.operacion_id, b.bloqueada);
+  const opPorId = new Map(ops.map((o) => [o.id, o]));
+  const porValor = new Map<number, ValorRenta>();
+  const ventasVistas = new Set<number>();
+  for (const r of realizadas) {
+    if (!delAnio(r.fecha_venta)) continue;
+    const p = partePersona(r.titular_id, persona.id); if (!p) continue;
+    const a = activos.get(r.activo_id); if (!a || a.tipo === 'plan_pensiones') continue;
+    const v = porValor.get(a.id) ?? { activo: a, transmision: 0, adquisicion: 0, resultado: 0, noImputable: 0, retencion: 0, ventas: 0 };
+    v.transmision += r.venta * p; v.adquisicion += r.coste * p; v.resultado += r.ganancia * p;
+    if (!ventasVistas.has(r.operacion_id)) {
+      ventasVistas.add(r.operacion_id); v.ventas++;
+      v.noImputable += (bloq.get(r.operacion_id) ?? 0) * p;
+      v.retencion += (opPorId.get(r.operacion_id)?.retencion_eur ?? 0) * p;
+    }
+    porValor.set(a.id, v);
+  }
+  const clases: ClaseTransmision[] = ['iic', 'acciones', 'otros', 'cripto'];
+  const transmisiones = clases.map((clase) => {
+    const valores = [...porValor.values()].filter((v) => claseDe(v.activo) === clase)
+      .sort((x, y) => x.activo.nombre.localeCompare(y.activo.nombre, 'es'));
+    return {
+      clase, valores, transmision: valores.reduce((s, v) => s + v.transmision, 0),
+      adquisicion: valores.reduce((s, v) => s + v.adquisicion, 0), resultado: valores.reduce((s, v) => s + v.resultado, 0),
+    };
+  }).filter((g) => g.valores.length);
+
+  const comp = compensacion(realizadas.filter((r) => activos.get(r.activo_id)?.tipo !== 'plan_pensiones'), dividendos, persona.id);
+  const actual = comp.find((a) => a.anio === anio) ?? null;
+  const anterior = comp.find((a) => a.anio === anio - 1);
+  const pendientesInicio = (anterior?.pendienteFin ?? []).filter((p) => p.anio >= anio - 4);
+  const retVentas = [...porValor.values()].reduce((s, v) => s + v.retencion, 0);
+  return {
+    anio, persona, dividendos: div, intereses: inte, transmisiones, extranjero: ext, compensacion: actual, pendientesInicio,
+    retenciones: div.retencion + inte.retencion + retVentas, sinCambio,
+  };
+}

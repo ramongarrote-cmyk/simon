@@ -45,6 +45,7 @@ salida/
 node_modules/
 dist/
 dist-web/
+dist-web-*/
 web-build/
 .expo/
 /App/movil/android/

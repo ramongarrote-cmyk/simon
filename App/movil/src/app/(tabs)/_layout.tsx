@@ -24,6 +24,8 @@ const PESTANAS: { name: string; title: string }[] = [
   { name: 'diario', title: 'Diario de decisiones' },
   { name: 'exportar', title: 'Exportar datos' },
   { name: 'seguridad', title: 'Seguridad' },
+  // Se abre desde Fiscal
+  { name: 'renta', title: 'Borrador para Renta Web' },
 ];
 
 export default function TabsLayout() {

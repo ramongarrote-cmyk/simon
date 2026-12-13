@@ -98,6 +98,11 @@ export default function Fiscal() {
     <Pantalla cargando={d.cargando} onRefrescar={d.refrescar}>
       <ChipsMulti opciones={anios.map((y) => ({ valor: y, texto: String(y) }))} valores={sel} onCambio={setSel} />
       <T tam={12} suave>Puedes marcar varios años: se suman.</T>
+      <Pressable onPress={() => router.push('/renta')}>
+        <Tarjeta titulo="Borrador para Renta Web">
+          <Fila izq="Las cifras de un año y una persona, en el orden de la declaración" der={<T color={t.suave}>›</T>} />
+        </Tarjeta>
+      </Pressable>
       <Tarjeta titulo={`Ganancias y pérdidas patrimoniales ${anio}`}>
         <Fila izq="Ganancial" der={signo(gp.ganancial, eur(gp.ganancial, true))} colorDer={color(gp.ganancial)} />
         {gp.privativo.map((p) => <Fila key={p.nombre} izq={`${p.nombre} (privativo)`} der={signo(p.v, eur(p.v, true))} colorDer={color(p.v)} />)}
