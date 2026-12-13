@@ -1,0 +1,56 @@
+# Historial de versiones de SIMon: solo codigo y documentacion.
+# Fuera: Excel, PDF, imagenes de analisis, datos, claves, compilados y copias.
+
+# --- Raiz: solo guias y scripts de analisis
+/*
+!/.gitignore
+!/CLAUDE.md
+!/README.md
+!/SISTEMA_INVERSION_claude_code.md
+!/*.py
+!/App/
+
+# --- App: solo el codigo
+/App/*
+!/App/.gitignore
+!/App/movil/
+!/App/supabase/
+!/App/herramientas/
+!/App/herramientas_amigo/
+!/App/amigo/
+!/App/importar/
+!/App/compilar_android.ps1
+!/App/decisiones_importacion.md
+
+# --- Claves y configuracion local (nunca)
+.env
+.env.*
+*.env
+.temp/
+*.pem
+*.key
+*.jks
+*.p8
+*.p12
+
+# --- Datos personales e importaciones
+/App/supabase/014_cuentas.sql
+salida/
+*.xlsx
+*.xls
+*.pdf
+*.csv
+
+# --- Compilados, dependencias y paquetes
+node_modules/
+dist/
+dist-web/
+web-build/
+.expo/
+/App/movil/android/
+/App/movil/ios/
+*.zip
+*.apk
+*.log
+*.tsbuildinfo
+__pycache__/

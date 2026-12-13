@@ -1,0 +1,1 @@
+select string_agg(fecha_ex || ' | ' || nombre || ' | tit ' || titular_id || ' | ' || round(cantidad, 4) || ' x ' || round(por_accion, 4) || ' ' || moneda || ' = ' || bruto_eur || ' EUR', E'\n' order by fecha_ex) from div_no_anotados;
