@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Avisos } from '../../components/avisos';
 import { avisarMercados, PanelMercados } from '../../components/mercados';
 import { PosicionesEn } from '../../components/posicionesEn';
@@ -9,7 +9,15 @@ import { densificarPatrimonio, serieDiaria } from '../../lib/rentabilidad';
 import { useDatos } from '../../lib/datos';
 import { eur, fechaCorta, pct, signo } from '../../lib/formato';
 import { supabase } from '../../lib/supabase';
-import { PATAS, type PuntoEvolucion } from '../../lib/tipos';
+import { PATAS, type Pata, type PuntoEvolucion } from '../../lib/tipos';
+
+/** Activo del sistema que se tenia un dia y aun no tiene precio de ese dia ni posterior; `ultimo` = fecha de su ultimo precio. */
+type Falta = { nombre: string; ultimo: string };
+const DIA_SEM = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const fechaTexto = (f: string) => { const d = new Date(`${f}T12:00:00Z`); return `${d.getUTCDate()} ${MESES[d.getUTCMonth()]}`; };
+const antesCierreAhora = () => { const a = new Date(); return a.getUTCHours() * 60 + a.getUTCMinutes() < 22 * 60 + 15; };
+const pct2 = (v: number) => `${v > 0 ? '+' : ''}${(v * 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
 
 const RANGOS = [
   { valor: 30, texto: '1 mes' }, { valor: 91, texto: '3 meses' }, { valor: 182, texto: '6 meses' },
@@ -28,6 +36,8 @@ export default function Resumen() {
   const [toque, setToque] = useState<string | null>(null);
   // Rentabilidad del sistema: barras diarias (2 semanas) o semanales (tantas como quepan con un ancho comodo)
   const [modoRent, setModoRent] = useState<'dias' | 'semanas'>('dias');
+  // Barra elegida en la grafica de rentabilidad (fecha del dia o lunes de la semana): muestra su detalle debajo
+  const [selRent, setSelRent] = useState<string | null>(null);
   const [evolSem, setEvolSem] = useState<PuntoEvolucion[]>([]);
   const [patri, setPatri] = useState<{ fecha: string; valor: number; aportado: number }[]>([]);
 
@@ -95,6 +105,24 @@ export default function Resumen() {
   // (hasta el cierre) o si alguna posicion del sistema que se tenia ese dia aun no tiene ningun precio de esa fecha o
   // posterior (p. ej. el valor liquidativo de un fondo que se publica con 1-3 dias de retraso). Si ya hay un precio
   // posterior pero no el de ese dia (festivo sin VL), ese precio ya no va a llegar y el dia cuenta como definitivo.
+  // Activos del sistema que faltan por publicar su valor un dia (ver arriba). Solo se recorren las operaciones si
+  // algun activo del sistema tiene su ultimo precio antes de ese dia.
+  const faltanEn = useMemo(() => {
+    const ultimos = [...d.precios.entries()].filter(([id]) => { const a = d.mapaActivos.get(id); return a?.en_sistema && a.pata; });
+    const minimo = ultimos.reduce((m, [, p]) => (p.fecha < m ? p.fecha : m), '9999-12-31');
+    return (fecha: string): Falta[] => {
+      if (fecha <= minimo) return [];
+      const q = new Map<number, number>();
+      for (const o of d.operaciones) if (o.fecha <= fecha) q.set(o.activo_id, (q.get(o.activo_id) ?? 0) + (o.tipo === 'compra' ? o.cantidad : -o.cantidad));
+      const faltan: Falta[] = [];
+      for (const [id, c] of q) {
+        const a = d.mapaActivos.get(id); const pr = d.precios.get(id);
+        if (c > 1e-4 && a?.en_sistema && a.pata && pr && pr.fecha < fecha) faltan.push({ nombre: a.nombre, ultimo: pr.fecha });
+      }
+      faltan.sort((x, y) => x.nombre.localeCompare(y.nombre, 'es'));
+      return faltan;
+    };
+  }, [d.operaciones, d.mapaActivos, d.precios]);
   const semanas = useMemo(() => {
     const porFecha = new Map(serieDiaria(evol, d.operaciones, d.mapaActivos, 'sistema').dias.map((x) => [x.fecha, x]));
     const ms = Date.parse(`${hoyTxt}T12:00:00Z`); const w = (new Date(ms).getUTCDay() + 6) % 7; // 0 = lunes
@@ -104,16 +132,9 @@ export default function Resumen() {
       const fecha = new Date(lunes - k * 7 * 864e5 + i * 864e5).toISOString().slice(0, 10);
       const x = porFecha.get(fecha);
       if (fecha > hoyTxt || !x) return { fecha, futuro: fecha > hoyTxt, dato: null };
-      const q = new Map<number, number>();
-      for (const o of d.operaciones) if (o.fecha <= fecha) q.set(o.activo_id, (q.get(o.activo_id) ?? 0) + (o.tipo === 'compra' ? o.cantidad : -o.cantidad));
-      const faltan: string[] = [];
-      for (const [id, c] of q) {
-        const a = d.mapaActivos.get(id); const pr = d.precios.get(id);
-        if (c > 1e-4 && a?.en_sistema && a.pata && pr && pr.fecha < fecha) faltan.push(a.nombre);
-      }
-      return { fecha, futuro: false, dato: { ...x, hoy: fecha >= hoyTxt && antesCierre, faltan } };
+      return { fecha, futuro: false, dato: { ...x, hoy: fecha >= hoyTxt && antesCierre, faltan: faltanEn(fecha) } };
     }));
-  }, [evol, d.operaciones, d.mapaActivos, d.precios, hoyTxt]);
+  }, [evol, d.operaciones, d.mapaActivos, faltanEn, hoyTxt]);
   // Semanal: ~40 px por barra, minimo 10 semanas (en el movil quedan mas estrechas) y maximo 26.
   // Se piden unos dias de mas para tener el valor de partida.
   const nSem = Math.max(10, Math.min(26, Math.floor((anchoDias - 34) / 40)));
@@ -133,16 +154,40 @@ export default function Resumen() {
       const lunes = new Date(l0 - k * 7 * 864e5); const ini = lunes.toISOString().slice(0, 10);
       const fin = new Date(l0 - k * 7 * 864e5 + 6 * 864e5).toISOString().slice(0, 10);
       const suyos = dias.filter((x) => x.fecha >= ini && x.fecha <= fin);
-      // Valores pendientes: solo se conocen para las 2 ultimas semanas (las del grafico diario)
-      const celdas = k < 2 ? semanas[k].filter((c) => c.dato) : [];
-      const faltan = Math.max(0, ...celdas.map((c) => c.dato!.faltan.length));
+      // Valores pendientes de la semana: los activos que faltan algun dia (cada uno una vez, con su ultimo precio)
+      const lista = new Map<string, Falta>();
+      for (const x of suyos) for (const f of faltanEn(x.fecha)) if (!lista.has(f.nombre)) lista.set(f.nombre, f);
+      const hoy = k === 0 && suyos.some((x) => x.fecha >= hoyTxt) && antesCierreAhora();
       return {
         fecha: ini, futuro: !suyos.length, valor: suyos.length ? suyos.reduce((a, x) => a + x.ganancia, 0) : null,
-        provisional: celdas.some((c) => c.dato!.hoy || c.dato!.faltan.length > 0), faltan,
+        provisional: hoy || lista.size > 0, faltan: lista.size, lista: [...lista.values()], hoy, suyos, fin,
         etiqueta: String(lunes.getUTCDate()), sub: MES[lunes.getUTCMonth()],
       };
     });
-  }, [evolSem, d.operaciones, d.mapaActivos, lunesTxt, nSem, semanas]);
+  }, [evolSem, d.operaciones, d.mapaActivos, lunesTxt, nSem, faltanEn, hoyTxt]);
+
+  // Detalle de la barra elegida: periodo, ganancia, rentabilidad, valor, aportaciones, ganancia por pata y que falta
+  const detalle = useMemo(() => {
+    if (!selRent) return null;
+    type D = { fecha: string; valor: number; flujo: number; ganancia: number; rent: number | null; patas: Record<Pata, { ganancia: number }> };
+    const resumir = (titulo: string, dias: D[], hoy: boolean, faltan: Falta[]) => {
+      let r = 1, hayRent = false;
+      for (const x of dias) if (x.rent != null && Number.isFinite(x.rent)) { r *= 1 + x.rent; hayRent = true; }
+      const patas = Object.fromEntries(PATAS.map((p) => [p, dias.reduce((a, x) => a + x.patas[p].ganancia, 0)])) as Record<Pata, number>;
+      return { titulo, nDias: dias.length, ganancia: dias.reduce((a, x) => a + x.ganancia, 0), rent: hayRent ? r - 1 : null,
+        valor: dias.at(-1)?.valor ?? null, flujo: dias.reduce((a, x) => a + x.flujo, 0), patas, hoy, faltan };
+    };
+    if (modoRent === 'dias') {
+      const c = semanas.flat().find((x) => x.fecha === selRent);
+      if (!c) return null;
+      const titulo = `${DIA_SEM[new Date(`${c.fecha}T12:00:00Z`).getUTCDay()]} ${fechaTexto(c.fecha)}`;
+      return c.dato ? resumir(titulo, [c.dato], c.dato.hoy, c.dato.faltan) : resumir(titulo, [], false, []);
+    }
+    const b = barrasSem.find((x) => x.fecha === selRent);
+    if (!b) return null;
+    const ultimo = b.suyos.at(-1)?.fecha ?? b.fin;
+    return resumir(`Semana del ${fechaTexto(b.fecha)} al ${fechaTexto(ultimo)}`, b.suyos, b.hoy, b.lista);
+  }, [selRent, modoRent, semanas, barrasSem]);
 
   // Activos del sistema con mas de 3 dias habiles sin precio: se avisa desde que dia faltan (agrupados por fecha)
   const sinDatos = useMemo(() => {
@@ -197,21 +242,56 @@ export default function Resumen() {
       </Tarjeta>
 
       <Tarjeta titulo="Rentabilidad del sistema">
-        <Chips opciones={[{ valor: 'dias' as const, texto: 'Diario' }, { valor: 'semanas' as const, texto: 'Semanal' }]} valor={modoRent} onCambio={setModoRent} />
+        <Chips opciones={[{ valor: 'dias' as const, texto: 'Diario' }, { valor: 'semanas' as const, texto: 'Semanal' }]} valor={modoRent}
+          onCambio={(m) => { setModoRent(m); setSelRent(null); }} />
         <View onLayout={(e) => setAnchoDias(e.nativeEvent.layout.width)}>
           {modoRent === 'dias' ? (
             <GraficoCascada ancho={anchoDias} alto={262} hoy={hoyTxt} semanas={[1, 0].map((k) => ({
               titulo: k ? 'Semana pasada' : 'Esta semana',
               dias: semanas[k].map((c) => ({ fecha: c.fecha, futuro: c.futuro, valor: c.dato?.ganancia ?? null,
                 provisional: !!c.dato && (c.dato.hoy || c.dato.faltan.length > 0), faltan: c.dato?.faltan.length ?? 0 })),
-            }))} />
+            }))} seleccion={selRent} onToque={setSelRent} />
           ) : (
-            <GraficoCascada ancho={anchoDias} alto={262} hoy={lunesTxt} semanas={[{ titulo: `Últimas ${nSem} semanas`, dias: barrasSem }]} />
+            <GraficoCascada ancho={anchoDias} alto={262} hoy={lunesTxt} semanas={[{ titulo: `Últimas ${nSem} semanas`, dias: barrasSem }]}
+              seleccion={selRent} onToque={setSelRent} />
           )}
         </View>
+        {detalle ? (
+          <View style={{ borderWidth: 1, borderColor: t.borde, borderRadius: 10, padding: 10, gap: 4 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <T peso="700">{detalle.titulo.charAt(0).toUpperCase() + detalle.titulo.slice(1)}</T>
+              <Pressable onPress={() => setSelRent(null)} hitSlop={10} accessibilityLabel="Cerrar el detalle">
+                <T suave tam={16}>✕</T>
+              </Pressable>
+            </View>
+            {detalle.nDias ? <>
+              <Fila izq="Ganancia"
+                der={`${detalle.hoy || detalle.faltan.length ? '≈ ' : ''}${signo(detalle.ganancia, eur(detalle.ganancia))}`}
+                colorDer={detalle.ganancia >= 0 ? t.bien : t.mal} />
+              {detalle.rent != null ? <Fila izq="Rentabilidad" der={pct2(detalle.rent)} colorDer={detalle.rent >= 0 ? t.bien : t.mal}
+                sub={modoRent === 'semanas' ? `Encadenada de ${detalle.nDias} ${detalle.nDias === 1 ? 'día' : 'días'}, sin contar aportaciones` : 'Sin contar aportaciones'} /> : null}
+              {detalle.valor != null ? <Fila izq="Valor del sistema al cierre" der={eur(detalle.valor)} /> : null}
+              {Math.abs(detalle.flujo) >= 1 ? <Fila izq={detalle.flujo > 0 ? 'Dinero aportado' : 'Dinero retirado'} der={eur(Math.abs(detalle.flujo))} /> : null}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 2 }}>
+                {PATAS.map((p) => (
+                  <T key={p} tam={12} color={COLOR_PATA[p]}>{`${p} ${signo(detalle.patas[p], eur(detalle.patas[p]))}`}</T>
+                ))}
+              </View>
+              {detalle.faltan.length ? <>
+                <T tam={13} peso="600" color={t.mal}>{`Faltan ${detalle.faltan.length} ${detalle.faltan.length === 1 ? 'valor' : 'valores'} por publicar:`}</T>
+                {detalle.faltan.map((f) => (
+                  <T key={f.nombre} tam={12}>{`• ${f.nombre}`}<T tam={12} suave>{` · último valor del ${fechaTexto(f.ultimo)}`}</T></T>
+                ))}
+                <T tam={11} suave>Hasta que se publiquen, estos activos cuentan con su último valor conocido.</T>
+              </> : detalle.hoy ? <T tam={12} suave>Provisional hasta el cierre de hoy.</T>
+                : <T tam={12} suave>Todos los valores publicados: dato definitivo.</T>}
+            </> : <T tam={12} suave>{modoRent === 'dias' ? 'Sin datos ese día (festivo o mercado cerrado).' : 'Sin datos esa semana.'}</T>}
+          </View>
+        ) : null}
         {sinDatos.map(([f, nombres]) => (
           <T key={f} tam={12} suave>{`Sin datos desde el ${fechaCorta(f)}: ${[...new Set(nombres)].join(', ')}.`}</T>
         ))}
+        {detalle ? null : <T tam={11} suave>Toca una barra para ver su detalle y qué valores faltan.</T>}
         <T tam={11} suave>{modoRent === 'dias'
           ? '≈ provisional: aún falta algún valor liquidativo (llega con 1-3 días) o es hoy, hasta el cierre. El número romano bajo el día indica cuántos valores faltan.'
           : '≈ provisional: semana en curso o con valores liquidativos pendientes (el número romano indica cuántos faltan).'}</T>

@@ -467,11 +467,13 @@ export function romano(n: number) {
  * Provisional = barra clara con borde discontinuo e importe con "≈"; bajo el dia, en numeros romanos, cuantos valores faltan.
  * Sirve tambien para semanas: un solo grupo con una barra por semana.
  */
-export function GraficoCascada({ semanas, ancho, alto = 200, hoy }: {
+export function GraficoCascada({ semanas, ancho, alto = 200, hoy, seleccion, onToque }: {
   /** Grupos en orden cronologico (p. ej. [semana pasada, semana actual], cada una de L a V; o un solo grupo de semanas).
    * Bajo cada barra: `etiqueta` y `sub` (por defecto, letra del dia L-V y dia del mes). */
   semanas: { titulo: string; dias: { fecha: string; futuro: boolean; valor: number | null; provisional: boolean; faltan?: number; etiqueta?: string; sub?: string }[] }[];
   ancho: number; alto?: number; hoy: string;
+  /** Barra elegida (su fecha) y toque en una barra (las futuras no se pueden elegir). */
+  seleccion?: string | null; onToque?: (fecha: string) => void;
 }) {
   const t = useTema();
   if (ancho <= 0) return null;
@@ -507,8 +509,13 @@ export function GraficoCascada({ semanas, ancho, alto = 200, hoy }: {
   const num = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${tapar(estrecho && Math.abs(v) >= 1000 ? corto(Math.abs(v)) : Math.abs(Math.round(v)).toLocaleString('es-ES'))}`;
   const total$ = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${tapar(Math.abs(Math.round(v)).toLocaleString('es-ES'))}`;
   const LETRA = ['L', 'M', 'X', 'J', 'V'];
+  // Zona de toque: el centro de cada barra que no sea futura
+  const elegibles = tramos.flatMap((dias, k) => dias.flatMap((d, i) => (d.futuro ? [] : [{ fecha: d.fecha, x: X0(k) + col * (i + 0.5) }])));
+  const iSel = seleccion ? tramos.flatMap((dias, k) => dias.map((d, i) => ({ d, k, i }))).find((x) => x.d.fecha === seleccion) : undefined;
   return (
+    <Tocable px={elegibles.map((e) => e.x)} onToque={onToque ? (j) => onToque(elegibles[j].fecha) : undefined}>
     <Svg width={ancho} height={alto}>
+      {iSel ? <Rect x={X0(iSel.k) + col * iSel.i + 1} y={16} width={Math.max(2, col - 2)} height={alto - 18} rx={4} fill={t.texto} opacity={0.08} /> : null}
       {rejilla.map((v, n) => (
         <G key={`r${n}`}>
           {v !== 0 ? <Line x1={IZQ} x2={ancho} y1={Y(v)} y2={Y(v)} stroke={t.borde} strokeWidth={1} opacity={0.7} /> : null}
@@ -559,6 +566,7 @@ export function GraficoCascada({ semanas, ancho, alto = 200, hoy }: {
       })}
       {semanas.length > 1 ? <Line x1={X0(1) - HUECO / 2} x2={X0(1) - HUECO / 2} y1={4} y2={alto - 4} stroke={t.borde} strokeWidth={1} /> : null}
     </Svg>
+    </Tocable>
   );
 }
 
