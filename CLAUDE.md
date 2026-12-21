@@ -79,9 +79,9 @@ Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY 
 
 ### Seguridad (v56, pantalla `src/app/seguridad.tsx`, lógica `src/lib/seguridad.tsx`)
 
-- Por usuario, en su base: tabla `seguridad` (migración 040) con `pin_hash` (bcrypt con pgcrypto, calculado en el servidor) y `privacidad`. Funciones `seguridad_estado()`, `comprobar_pin(pin)`, `cambiar_pin(nuevo, actual)` (nuevo null = quitar; sin el actual si la sesión se abrió con contraseña hace < 15 min, vía `sesion_reciente()` y `auth.sessions`), `fijar_privacidad(activa)`.
+- Por usuario, en su base: tabla `seguridad` (migración 040) con `pin_hash` (bcrypt con pgcrypto, calculado en el servidor). Funciones `seguridad_estado()`, `comprobar_pin(pin)`, `cambiar_pin(nuevo, actual)` (nuevo null = quitar; sin el actual si la sesión se abrió con contraseña hace < 15 min, vía `sesion_reciente()` y `auth.sessions`). La columna `privacidad` y `fijar_privacidad()` ya no se usan desde v60.
 - PIN de 4-6 cifras (v57: se comprueba solo al teclear la última cifra; la longitud se guarda por usuario en AsyncStorage `simon.pin.longitud.<id>` al acertarlo o crearlo; sin ella hace falta OK): se pide al abrir y al volver tras > 1 min en segundo plano; no se pide justo después de entrar con contraseña. 5 fallos (contador en AsyncStorage) o "¿Has olvidado el PIN?" → cierra sesión.
-- Modo privacidad: `eur()`, `fTit`, ejes en € y los importes de los gráficos de días/semanas salen como `•••` (`tapar()` en `formato.ts`). El estado lo fija `ProveedorSeguridad` y `ProveedorDatos` lo incluye en su valor para redibujar. Se alterna tocando el logo (`LogoPrivacidad`). Porcentajes y precios de mercado no se ocultan. Cifras nuevas en € fuera de `eur()`: envolverlas en `tapar()`.
+- Modo privacidad: **de cada dispositivo o navegador** (v60), nunca en la base de datos: AsyncStorage `simon.privacidad.<id>`, activado salvo que valga `no`. `eur()`, `fTit`, ejes en € y los importes de los gráficos de días/semanas salen como `•••` (`tapar()` en `formato.ts`). El estado lo fija `ProveedorSeguridad` y `ProveedorDatos` lo incluye en su valor para redibujar. Se alterna tocando el logo (`LogoPrivacidad`). Porcentajes y precios de mercado no se ocultan. Cifras nuevas en € fuera de `eur()`: envolverlas en `tapar()`.
 
 ### Fiscal (`src/lib/fiscal.ts`)
 

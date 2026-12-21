@@ -46,14 +46,12 @@ export default function SeguridadPantalla() {
 
   async function cambiarPrivacidad(v: boolean) {
     setError(null);
-    const { error } = await supabase.rpc('fijar_privacidad', { activa: v });
-    if (error) return setError(`No se ha podido guardar: ${error.message}`);
-    await s.recargar();
+    try { await s.fijarPrivacidad(v); } catch { setError('No se ha podido guardar en este dispositivo.'); }
   }
 
   return (
     <Pantalla>
-      <T tam={13} suave>Cada usuario tiene su propia configuración, guardada en su cuenta: vale igual en la web y en Android.</T>
+      <T tam={13} suave>El PIN se guarda en tu cuenta y vale en todos tus dispositivos. El modo privacidad se elige en cada dispositivo o navegador por separado.</T>
 
       <Tarjeta titulo="PIN al abrir la app">
         <T tam={14}>{s.tienePin ? 'Activado: se pide al abrir la app y al volver a ella tras más de un minuto fuera.' : 'Sin PIN: la app se abre directamente.'}</T>
@@ -82,11 +80,11 @@ export default function SeguridadPantalla() {
 
       <Tarjeta titulo="Modo privacidad">
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <T tam={14}>{s.privacidad ? 'Activado' : 'Desactivado'}</T>
+          <T tam={14}>{s.privacidad ? 'Activado en este dispositivo' : 'Desactivado en este dispositivo'}</T>
           <View style={{ flex: 1 }} />
           <Switch value={s.privacidad} onValueChange={cambiarPrivacidad} trackColor={{ true: t.acento, false: t.borde }} />
         </View>
-        <T tam={12} suave>Al abrir la app, los importes en euros (patrimonio, invertido, ganancias, dividendos, saldos y títulos) salen ocultos. Los porcentajes y los precios de mercado se ven siempre.</T>
+        <T tam={12} suave>Al abrir la app, los importes en euros (patrimonio, invertido, ganancias, dividendos, saldos y títulos) salen ocultos. Los porcentajes y los precios de mercado se ven siempre. Viene activado; si lo desactivas aquí, en tus demás dispositivos no cambia nada.</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <LogoSimon tam={28} />
           <T tam={12} suave>Toca el logo SIMon de la cabecera para mostrar u ocultar las cifras. Se vuelven a ocultar cada vez que abres la app.</T>

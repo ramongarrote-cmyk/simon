@@ -6,8 +6,9 @@ import { Boton, T, useTema } from '../components/ui';
 import { fijarCifrasOcultas } from './formato';
 import { entradaConContrasena, salir, supabase } from './supabase';
 
-// Seguridad de cada usuario (tabla seguridad de SU base, migracion 040): PIN al abrir la app y modo privacidad.
-// El PIN lo comprueba el servidor (hash bcrypt); aqui solo se lleva el estado de la pantalla.
+// PIN al abrir la app: de cada usuario, en la tabla seguridad de SU base (migracion 040). Lo comprueba el servidor
+// (hash bcrypt); aqui solo se lleva el estado de la pantalla.
+// Modo privacidad: de cada dispositivo o navegador. Se guarda solo aqui (AsyncStorage), nunca en la base de datos.
 
 /** Tiempo en segundo plano a partir del cual se vuelve a pedir el PIN (y se vuelven a ocultar las cifras). */
 const MAX_FUERA_MS = 60_000;
@@ -15,23 +16,30 @@ const CLAVE_FALLOS = 'simon.pin.fallos';
 // Cifras del PIN de cada usuario en este dispositivo: para comprobarlo al teclear la ultima sin pulsar OK.
 // Se aprende al acertarlo o al crearlo/cambiarlo; hasta entonces hace falta pulsar OK.
 const claveLongitud = (usuario: string) => `simon.pin.longitud.${usuario}`;
+// Modo privacidad en este dispositivo: activado salvo que se haya desactivado aqui ('no')
+const clavePrivacidad = (usuario: string) => `simon.privacidad.${usuario}`;
+const leerPrivacidad = (usuario: string) =>
+  AsyncStorage.getItem(clavePrivacidad(usuario)).then((v) => v !== 'no', () => true);
 
 interface Seguridad {
   tienePin: boolean;
-  /** Preferencia del usuario: cifras ocultas al abrir. */
+  /** Preferencia de este dispositivo: cifras ocultas al abrir. */
   privacidad: boolean;
   /** Cifras ocultas ahora mismo. */
   oculto: boolean;
   /** Muestra u oculta las cifras (lo hace el logo SIMon). Solo con el modo privacidad activo. */
   alternarOculto: () => void;
-  /** Vuelve a leer el estado del servidor (tras cambiar el PIN o la privacidad). */
+  /** Activa o desactiva el modo privacidad, solo en este dispositivo. Falla si no se puede guardar. */
+  fijarPrivacidad: (v: boolean) => Promise<void>;
+  /** Vuelve a leer el estado del servidor (tras cambiar el PIN). */
   recargar: () => Promise<void>;
   /** Guarda en este dispositivo cuantas cifras tiene el PIN (null al quitarlo). */
   recordarLongitud: (n: number | null) => void;
 }
 
 const Ctx = createContext<Seguridad>({
-  tienePin: false, privacidad: false, oculto: false, alternarOculto: () => {}, recargar: async () => {}, recordarLongitud: () => {},
+  tienePin: false, privacidad: false, oculto: false, alternarOculto: () => {}, fijarPrivacidad: async () => {},
+  recargar: async () => {}, recordarLongitud: () => {},
 });
 
 export const useSeguridad = () => useContext(Ctx);
@@ -56,12 +64,12 @@ export function ProveedorSeguridad({ usuario, children }: { usuario: string; chi
   useEffect(() => { estadoRef.current = estado; }, [estado]);
 
   const leer = useCallback(async () => {
-    const { data, error } = await supabase.rpc('seguridad_estado');
+    const [{ data, error }, privacidad] = await Promise.all([supabase.rpc('seguridad_estado'), leerPrivacidad(usuario)]);
     if (error || !data) throw new Error(error?.message ?? 'Sin respuesta');
-    return { tienePin: !!(data as any).tiene_pin, privacidad: !!(data as any).privacidad };
-  }, []);
+    return { tienePin: !!(data as any).tiene_pin, privacidad };
+  }, [usuario]);
 
-  // Al abrir: PIN si lo tiene (salvo recien entrado con la contrasena: ya se ha identificado) y cifras segun su preferencia
+  // Al abrir: PIN si lo tiene (salvo recien entrado con la contrasena: ya se ha identificado) y cifras segun la preferencia del dispositivo
   const aplicar = useCallback((e: { tienePin: boolean; privacidad: boolean }) => {
     const pedir = e.tienePin && !entradaConContrasena();
     setEstado(e);
@@ -92,13 +100,16 @@ export function ProveedorSeguridad({ usuario, children }: { usuario: string; chi
 
   const recargar = useCallback(async () => {
     try {
-      const antes = estadoRef.current;
-      const e = await leer();
-      setEstado(e);
-      // Al activar o desactivar el modo privacidad, las cifras pasan a ocultas o visibles al momento
-      if (e.privacidad !== antes?.privacidad) setOculto(e.privacidad);
+      setEstado(await leer());
     } catch { /* se queda el estado anterior */ }
   }, [leer]);
+
+  const fijarPrivacidad = useCallback(async (v: boolean) => {
+    await AsyncStorage.setItem(clavePrivacidad(usuario), v ? 'si' : 'no');
+    setEstado((e) => e && { ...e, privacidad: v });
+    // Las cifras pasan a ocultas o visibles al momento
+    setOculto(v);
+  }, [usuario]);
 
   const alternarOculto = useCallback(() => {
     if (estadoRef.current?.privacidad) setOculto((o) => !o);
@@ -147,7 +158,7 @@ export function ProveedorSeguridad({ usuario, children }: { usuario: string; chi
   const pin = <PantallaPin intentar={intentar} olvidado={olvidado} longitud={longitud} />;
   if (!abierta) return pin;
   return (
-    <Ctx.Provider value={{ ...estado, oculto, alternarOculto, recargar, recordarLongitud }}>
+    <Ctx.Provider value={{ ...estado, oculto, alternarOculto, fijarPrivacidad, recargar, recordarLongitud }}>
       <View style={{ flex: 1 }}>
         {children}
         {bloqueado ? <View style={[StyleSheet.absoluteFill, { zIndex: 100 }]}>{pin}</View> : null}
