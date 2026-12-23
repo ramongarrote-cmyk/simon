@@ -47,7 +47,13 @@ export default function DetallePosicion() {
   const realizadas = d.calc.realizadas.filter((r) => r.activo_id === activoId && r.titular_id === titularId);
   const realizado = realizadas.reduce((s, r) => s + r.ganancia, 0);
   const cobrado = divs.reduce((s, x) => s + dividendoEur(x).liquido, 0);
-  const latente = pos?.ganancia ?? 0;
+  const latente = pos?.ganancia_entrada ?? 0;
+  // Llego por traspaso con otro coste fiscal: se ensenan las dos cifras
+  const heredado = !!pos && Math.abs(pos.coste - pos.coste_entrada) > 0.5;
+  // Resultado en este activo. Con coste heredado: lo que vale + lo que salio - lo que entro (incluye lo ya traspasado)
+  const total = (pos && heredado
+    ? pos.valor + ops.reduce((s, o) => s + (o.tipo === 'venta' ? 1 : -1) * Number(o.importe_eur), 0)
+    : latente + realizado) + cobrado;
   const lotes = useMemo(() => fifo(ops).lotes.get(`${activoId}|${titularId}`) ?? [], [ops, activoId, titularId]);
 
   // Serie de precios: cotizaciones guardadas o, si no hay, el precio de cada orden
@@ -110,7 +116,7 @@ export default function DetallePosicion() {
   }, [serie, ops, activoId, titularId]);
 
   if (!activo) return <Pantalla><Stack.Screen options={{ title: 'Posición' }} /><T>No encuentro esa posición.</T></Pantalla>;
-  const precioMedio = pos && pos.cantidad ? pos.coste / pos.cantidad : null;
+  const precioMedio = pos && pos.cantidad ? pos.coste_entrada / pos.cantidad : null;
   const ultimo = serieBase.at(-1);
   const varPeriodo = serie.length > 1 ? (serie.at(-1)!.precio / ajuste(serie.at(-1)!.fecha)) / (serie[0].precio / ajuste(serie[0].fecha)) - 1 : null;
   const cuentas = [...new Set(ops.map((o) => o.cuenta_id))].map((id) => d.cuentas.find((c) => c.id === id)?.nombre).filter(Boolean);
@@ -134,15 +140,18 @@ export default function DetallePosicion() {
       <Tarjeta titulo="Resultado">
         {pos ? <>
           <Fila izq="Valor actual" der={eur(pos.valor)} sub={`${d.fTit(activoId, pos.cantidad)} títulos`} />
-          <Fila izq="Coste (FIFO)" der={eur(pos.coste)} sub={precioMedio ? `Precio medio de compra ${d.fPrecio(activoId, precioMedio)} €` : undefined} />
+          <Fila izq={heredado ? 'Coste de entrada' : 'Coste (FIFO)'} der={eur(pos.coste_entrada)} sub={precioMedio ? `Precio medio de compra ${d.fPrecio(activoId, precioMedio)} €` : undefined} />
+          {heredado ? <Fila izq="Coste heredado" der={eur(pos.coste)} sub={`Precio medio heredado ${d.fPrecio(activoId, pos.coste / pos.cantidad)} €`} /> : null}
           <Fila izq="Plusvalía latente" der={signo(latente, eur(latente))} colorDer={latente >= 0 ? t.bien : t.mal}
-            sub={pos.coste ? pct(latente / pos.coste) : undefined} />
+            sub={pos.coste_entrada ? pct(latente / pos.coste_entrada) : undefined} />
+          {heredado ? <Fila izq="Plusvalía heredada" der={signo(pos.ganancia, eur(pos.ganancia))} colorDer={pos.ganancia >= 0 ? t.bien : t.mal}
+            sub={`${pos.coste ? `${pct(pos.ganancia / pos.coste)} · ` : ''}Con el coste de los fondos de origen de los traspasos. Es la que cuenta fiscalmente.`} /> : null}
         </> : <T suave>Posición cerrada: ya no tienes títulos.</T>}
         {activo.tipo !== 'plan_pensiones' ? <Fila izq="Plusvalía realizada" der={signo(realizado, eur(realizado))} colorDer={realizado >= 0 ? t.bien : t.mal}
           sub={`${realizadas.length} lotes vendidos`} /> : null}
         {divs.length ? <Fila izq="Dividendos cobrados" der={eur(cobrado)} sub={`${divs.length} cobros, líquido`} /> : null}
-        <Fila izq={<T peso="600">Resultado total</T>} der={signo(latente + realizado + cobrado, eur(latente + realizado + cobrado))}
-          colorDer={latente + realizado + cobrado >= 0 ? t.bien : t.mal} />
+        <Fila izq={<T peso="600">{heredado ? 'Resultado en este fondo' : 'Resultado total'}</T>} der={signo(total, eur(total))}
+          colorDer={total >= 0 ? t.bien : t.mal} sub={heredado ? 'Incluye lo ganado con lo que ya salió de él' : undefined} />
       </Tarjeta>
 
       <Tarjeta titulo="Precio" ampliar={(w, h) => <><Grafico ancho={w} alto={Math.min(h, w)} desdeCero={!zoom} marcas={marcas} fechas={serie.map((p) => p.fecha)}
@@ -187,7 +196,7 @@ export default function DetallePosicion() {
       {activo.tipo !== 'accion' ? <CosteProducto activoId={activoId} valor={pos?.valor ?? null} /> : null}
 
       <Tarjeta titulo={`Operaciones (${ops.length})${lotes.length ? ` · ${lotes.length} lotes abiertos` : ''}`}>
-        <T tam={12} suave>«Quedan»: títulos de esa compra que aún tienes (en una venta salen primero los más antiguos, FIFO). Resultado: latente de lo que queda o realizado en la venta. Precio en gris: no lo dio el bróker, es importe ÷ títulos.</T>
+        <T tam={12} suave>«Quedan»: títulos de esa compra que aún tienes (en una venta salen primero los más antiguos, FIFO). Resultado: latente de lo que queda o realizado en la venta. Precio en gris: no lo dio el bróker, es importe ÷ títulos.{heredado ? ' Lo latente se mide desde el precio de entrada en este fondo, no desde el coste heredado.' : ''}</T>
         <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: t.borde, paddingBottom: 4 }}>
           {COLUMNAS.map((c) => <View key={c.t} style={{ flex: c.f }}><T tam={11} peso="600" suave alinear={c.der ? 'right' : 'left'}>{c.t}</T></View>)}
         </View>

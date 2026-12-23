@@ -80,7 +80,7 @@ export default function Posiciones() {
         <Fila izq="Valor" der={eur(total)} />
         <Fila izq="Coste (FIFO)" der={eur(coste)} />
         <Fila izq="Plusvalía latente" der={signo(total - coste, eur(total - coste))} colorDer={total >= coste ? t.bien : t.mal}
-          sub="Valor actual menos coste FIFO de los títulos que sigues teniendo" />
+          sub="Valor actual menos coste fiscal (FIFO) de lo que tienes; los traspasos conservan el del fondo de origen" />
       </Tarjeta>
       {d.calc.avisos.length ? <Tarjeta titulo="Avisos">{d.calc.avisos.map((a, i) => <T key={i} tam={13} color={t.mal}>{a}</T>)}</Tarjeta> : null}
       {lista.map((p) => (
@@ -94,9 +94,10 @@ export default function Posiciones() {
           <Fila izq={<T tam={13} suave>{p.titular_id === GANANCIAL ? 'Ganancial' : `Privativo de ${d.titulares.find((x) => x.id === p.titular_id)?.nombre}`} · {p.activo.en_sistema ? p.activo.pata : 'fuera del sistema'}{p.activo.tipo === 'plan_pensiones' ? ' · plan de pensiones' : ''}</T>}
             der={eur(p.valor)} />
           <Fila izq={<T tam={13} suave>{d.fTit(p.activo.id, p.cantidad)} títulos × {p.precio != null ? d.fPrecio(p.activo.id, p.precio) : '—'}{p.fecha_precio ? ` (${fechaCorta(p.fecha_precio)})` : ' (precio de la última orden)'}</T>}
-            der={<T tam={13} color={p.ganancia >= 0 ? t.bien : t.mal}>{signo(p.ganancia, eur(p.ganancia))} · {p.coste ? pct(p.ganancia / p.coste) : '—'}</T>} />
+            der={<T tam={13} color={p.ganancia_entrada >= 0 ? t.bien : t.mal}>{signo(p.ganancia_entrada, eur(p.ganancia_entrada))} · {p.coste_entrada ? pct(p.ganancia_entrada / p.coste_entrada) : '—'}</T>} />
           {cuentasDe(p.activo.id, p.titular_id).length ? <T tam={12} suave>Cuenta: {cuentasDe(p.activo.id, p.titular_id).join(' · ')}</T> : null}
-          <T tam={12} suave>Coste {eur(p.coste, true)} · precio medio de compra {d.fPrecio(p.activo.id, p.coste / p.cantidad)} €</T>
+          <T tam={12} suave>Coste {eur(p.coste_entrada, true)} · precio medio de compra {d.fPrecio(p.activo.id, p.coste_entrada / p.cantidad)} €</T>
+          {Math.abs(p.coste - p.coste_entrada) > 0.5 ? <T tam={12} suave>Plusvalía heredada {signo(p.ganancia, eur(p.ganancia))} (la que cuenta fiscalmente) · precio medio heredado {d.fPrecio(p.activo.id, p.coste / p.cantidad)} €</T> : null}
           <T tam={12} color={t.acento}>Ver detalle y gráficos ›</T>
         </Tarjeta>
         </Pressable>

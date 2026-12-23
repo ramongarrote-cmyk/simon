@@ -4,7 +4,7 @@
  * Ejecutar desde app\movil:  npm run pruebas
  */
 import { proyectar } from '../src/lib/analisis';
-import { pesos, repartoDCA } from '../src/lib/calculos';
+import { pesos, posiciones, repartoDCA } from '../src/lib/calculos';
 import { fifo } from '../src/lib/fifo';
 import { borradorRenta, compensacion, cuotaAhorro, perdidasBloqueadas, simularVenta } from '../src/lib/fiscal';
 import { resumen, sinRebalanceo, xirr, type Dia } from '../src/lib/rentabilidad';
@@ -65,6 +65,20 @@ prueba('un traspaso entre fondos no genera ganancia y conserva fecha y coste', (
   igual(r.realizadas.length, 0, 'ganancias');
   const l = r.lotes.get('2|1')![0];
   igual(l.fecha, '2020-01-01', 'fecha del lote'); cerca(l.coste, 1000, 0.005, 'coste'); cerca(l.cantidad, 50, 1e-9, 'títulos');
+});
+prueba('tras un traspaso, el precio medio es el de entrada y el coste fiscal, el heredado', () => {
+  const ops = [
+    op({ fecha: '2024-01-01', tipo: 'compra', cantidad: 10, importe_eur: 2000 }),
+    op({ fecha: '2024-06-01', tipo: 'venta', cantidad: 10, importe_eur: 1500, motivo: 'traspaso', traspaso_id: 't2' }),
+    op({ fecha: '2024-06-03', tipo: 'compra', activo_id: 2, cantidad: 50, importe_eur: 1500, motivo: 'traspaso', traspaso_id: 't2' }),
+    // split 2:1 del segundo: no cambia ninguno de los dos costes
+    op({ fecha: '2024-07-01', tipo: 'venta', activo_id: 2, cantidad: 50, importe_eur: 0, motivo: 'split', traspaso_id: 's2' }),
+    op({ fecha: '2024-07-01', tipo: 'compra', activo_id: 2, cantidad: 100, importe_eur: 0, motivo: 'split', traspaso_id: 's2' }),
+  ];
+  const p = posiciones(ops, new Map([[1, activo(1, 'fondo')], [2, activo(2, 'fondo')]]), new Map([[2, { fecha: '2024-08-01', precio: 16 }]])).posiciones;
+  igual(p.length, 1, 'posiciones');
+  cerca(p[0].coste, 2000, 0.005, 'coste fiscal'); cerca(p[0].ganancia, -400, 0.005, 'plusvalía fiscal');
+  cerca(p[0].coste_entrada, 1500, 0.005, 'coste de entrada'); cerca(p[0].ganancia_entrada, 100, 0.005, 'ganancia en el fondo');
 });
 prueba('avisa si se venden más títulos de los que hay', () => {
   const r = fifo([op({ fecha: '2024-01-01', tipo: 'compra', cantidad: 5, importe_eur: 500 }), op({ fecha: '2024-02-01', tipo: 'venta', cantidad: 8, importe_eur: 800 })]);
@@ -178,7 +192,7 @@ prueba('reparto del DCA: todo a la pata que falta', () => {
   const objetivos = (['RV', 'ORO', 'RF', 'CASH'] as Pata[]).map((pata, i) => ({ pata, peso: [0.3, 0.25, 0.25, 0.2][i], banda: null }));
   const pos = (['RV', 'ORO', 'RF', 'CASH'] as Pata[]).map((pata, i) => ({
     activo: { ...activo(10 + i, 'etf'), pata, en_sistema: true }, titular_id: 1, cantidad: 1, coste: 0, precio: null, fecha_precio: null,
-    valor: [300, 250, 250, 100][i], ganancia: 0,
+    valor: [300, 250, 250, 100][i], ganancia: 0, coste_entrada: 0, ganancia_entrada: 0,
   }));
   const w = pesos(pos, objetivos);
   const r = repartoDCA(w.patas, w.total, 100);
@@ -188,7 +202,7 @@ prueba('reparto del DCA: si no falta nada, según los pesos objetivo', () => {
   const objetivos = (['RV', 'ORO', 'RF', 'CASH'] as Pata[]).map((pata, i) => ({ pata, peso: [0.3, 0.25, 0.25, 0.2][i], banda: null }));
   const pos = (['RV', 'ORO', 'RF', 'CASH'] as Pata[]).map((pata, i) => ({
     activo: { ...activo(10 + i, 'etf'), pata, en_sistema: true }, titular_id: 1, cantidad: 1, coste: 0, precio: null, fecha_precio: null,
-    valor: [300, 250, 250, 200][i], ganancia: 0,
+    valor: [300, 250, 250, 200][i], ganancia: 0, coste_entrada: 0, ganancia_entrada: 0,
   }));
   const w = pesos(pos, objetivos);
   const r = repartoDCA(w.patas, w.total, 1000);

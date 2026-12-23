@@ -4,6 +4,9 @@ import { GANANCIAL, PATAS, type Activo, type InstrumentoPata, type Objetivo, typ
 export interface Posicion {
   activo: Activo; titular_id: number; cantidad: number; coste: number;
   precio: number | null; fecha_precio: string | null; valor: number; ganancia: number;
+  /** coste y ganancia son los fiscales (un traspaso hereda el coste del fondo de origen). Estos dos usan el importe
+   *  con el que se entro en este activo: son los del precio medio de compra. Sin traspasos coinciden. */
+  coste_entrada: number; ganancia_entrada: number;
 }
 
 /** Posiciones abiertas valoradas al ultimo precio (o al de la ultima orden si no hay cotizacion). */
@@ -14,6 +17,9 @@ export function posiciones(ops: Operacion[], activos: Map<number, Activo>, preci
   const ultimaOrden = new Map<number, number>();
   for (const o of [...ops].sort((a, b) => (a.fecha < b.fecha ? -1 : 1)))
     if (o.motivo !== 'split' && o.motivo !== 'contrasplit' && o.cantidad > 0) ultimaOrden.set(o.activo_id, o.importe_eur / o.cantidad);
+  // FIFO de cada activo por separado: sin ver la venta del fondo de origen, la llegada entra por su importe
+  const porClave = new Map<string, Operacion[]>();
+  for (const o of ops) { const k = clave(o.activo_id, o.titular_id); const l = porClave.get(k); if (l) l.push(o); else porClave.set(k, [o]); }
   const res: Posicion[] = [];
   for (const [k, ls] of lotes) {
     const cantidad = ls.reduce((s, l) => s + l.cantidad, 0);
@@ -25,7 +31,9 @@ export function posiciones(ops: Operacion[], activos: Map<number, Activo>, preci
     const p = precios.get(a);
     const precio = p?.precio ?? ultimaOrden.get(a) ?? null;
     const valor = precio == null ? coste : cantidad * precio;
-    res.push({ activo, titular_id: t, cantidad, coste, precio, fecha_precio: p?.fecha ?? null, valor, ganancia: valor - coste });
+    const coste_entrada = (fifo(porClave.get(k) ?? []).lotes.get(k) ?? []).reduce((s, l) => s + l.coste, 0);
+    res.push({ activo, titular_id: t, cantidad, coste, precio, fecha_precio: p?.fecha ?? null, valor, ganancia: valor - coste,
+      coste_entrada, ganancia_entrada: precio == null ? 0 : valor - coste_entrada });
   }
   res.sort((x, y) => y.valor - x.valor);
   return { posiciones: res, realizadas, avisos };
