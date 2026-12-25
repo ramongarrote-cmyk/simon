@@ -87,6 +87,7 @@ Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY 
 
 - Plusvalías por FIFO desde las órdenes. Dividendos e intereses = rendimientos del capital mobiliario, en el año de **cobro** (los depósitos de dic-2025 vencieron en ene-2026 → renta 2026).
 - Privativo de Ramón = solo MyInvestor anotado "Ramon" (cuenta de la herencia); todo lo demás desde 2017 es ganancial.
+- **Informe de posiciones a fin de año (PDF)**: tarjeta `src/components/informe.tsx`, cálculo y maquetación en `src/lib/informe.ts`. Reconstruye la cartera con las operaciones hasta el 31-dic (o hoy, en el año en curso) y el último cierre de `precios_eur`; sin cierre usa la última orden con importe (ajustada por splits) y lo señala. El PDF lo escribe `src/lib/pdf.ts` (sin dependencias, mismo archivo en web y Android) y lo entrega `src/lib/compartir.ts` (iPhone: hoja de compartir, que Safari solo permite sin esperas tras el toque; por eso los precios se leen al elegir el año). El PDF no se tapa con el modo privacidad.
 
 ### Proyección (`src/app/(tabs)/proyeccion.tsx`)
 

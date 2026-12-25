@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
+import { InformeAnual } from '../../components/informe';
 import { ChipsMulti, Fila, Pantalla, T, Tarjeta, useTema } from '../../components/ui';
 import { bienesExtranjero, esExtranjero720 } from '../../lib/analisis';
 import { fiscalPorAnio } from '../../lib/calculos';
@@ -103,6 +104,7 @@ export default function Fiscal() {
           <Fila izq="Las cifras de un año y una persona, en el orden de la declaración" der={<T color={t.suave}>›</T>} />
         </Tarjeta>
       </Pressable>
+      <InformeAnual />
       <Tarjeta titulo={`Ganancias y pérdidas patrimoniales ${anio}`}>
         <Fila izq="Ganancial" der={signo(gp.ganancial, eur(gp.ganancial, true))} colorDer={color(gp.ganancial)} />
         {gp.privativo.map((p) => <Fila key={p.nombre} izq={`${p.nombre} (privativo)`} der={signo(p.v, eur(p.v, true))} colorDer={color(p.v)} />)}

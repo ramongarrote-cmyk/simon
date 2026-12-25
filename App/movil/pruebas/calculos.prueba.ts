@@ -7,6 +7,8 @@ import { proyectar } from '../src/lib/analisis';
 import { pesos, posiciones, repartoDCA } from '../src/lib/calculos';
 import { fifo } from '../src/lib/fifo';
 import { borradorRenta, compensacion, cuotaAhorro, perdidasBloqueadas, simularVenta } from '../src/lib/fiscal';
+import { cierresDudosos, informePosiciones, pdfInforme } from '../src/lib/informe';
+import { anchoTexto, enLineas } from '../src/lib/pdf';
 import { resumen, sinRebalanceo, xirr, type Dia } from '../src/lib/rentabilidad';
 import type { Activo, Dividendo, Operacion, Pata } from '../src/lib/tipos';
 
@@ -83,6 +85,62 @@ prueba('tras un traspaso, el precio medio es el de entrada y el coste fiscal, el
 prueba('avisa si se venden más títulos de los que hay', () => {
   const r = fifo([op({ fecha: '2024-01-01', tipo: 'compra', cantidad: 5, importe_eur: 500 }), op({ fecha: '2024-02-01', tipo: 'venta', cantidad: 8, importe_eur: 800 })]);
   igual(r.avisos.length, 1, 'avisos');
+});
+
+console.log('Informe de fin de año');
+prueba('solo cuentan las operaciones hasta el 31 de diciembre, al cierre de entonces', () => {
+  const ops = [
+    op({ fecha: '2023-05-01', tipo: 'compra', cantidad: 10, importe_eur: 1000 }),
+    op({ fecha: '2023-12-31', tipo: 'compra', cantidad: 5, importe_eur: 600 }),
+    op({ fecha: '2024-01-01', tipo: 'venta', cantidad: 15, importe_eur: 3000 }),
+  ];
+  const base = { hoy: '2026-12-25', ops, activos: new Map([[1, activo(1, 'etf')]]), titulares: [RAMON] };
+  const r = informePosiciones({ ...base, anio: 2023, cierres: new Map([[1, { fecha: '2023-12-29', precio: 120 }]]) });
+  igual(r.fecha, '2023-12-31', 'fecha'); cerca(r.totales.valor, 1800, 0.005, 'valor'); cerca(r.totales.ganancia, 200, 0.005, 'plusvalía');
+  igual(cierresDudosos(r), { sinCierre: [], atrasados: [] }, 'dudosos');
+  igual(informePosiciones({ ...base, anio: 2024, cierres: new Map() }).grupos.length, 0, 'posiciones en 2024');
+});
+prueba('sin cierre: precio de la última orden ajustado por el split, y señalado', () => {
+  const ops = [
+    op({ fecha: '2023-05-01', tipo: 'compra', cantidad: 2, importe_eur: 2000 }),
+    op({ fecha: '2023-06-01', tipo: 'venta', cantidad: 2, importe_eur: 0, motivo: 'split', traspaso_id: 's9' }),
+    op({ fecha: '2023-06-01', tipo: 'compra', cantidad: 20, importe_eur: 0, motivo: 'split', traspaso_id: 's9' }),
+    op({ fecha: '2024-02-01', tipo: 'compra', cantidad: 1, importe_eur: 500 }),
+  ];
+  const r = informePosiciones({ anio: 2023, hoy: '2026-12-25', ops, activos: new Map([[1, activo(1, 'accion')]]), titulares: [RAMON], cierres: new Map() });
+  const p = r.grupos[0].posiciones[0];
+  cerca(p.precio, 100, 0.005, 'precio'); cerca(p.valor, 2000, 0.005, 'valor'); igual(p.origen_precio, 'orden', 'origen');
+  igual(cierresDudosos(r).sinCierre.length, 1, 'sin cierre');
+});
+prueba('año en curso: a día de hoy, y un cierre de hace más de 7 días queda señalado', () => {
+  const r = informePosiciones({ anio: 2026, hoy: '2026-12-25', ops: [op({ fecha: '2026-01-10', tipo: 'compra', cantidad: 1, importe_eur: 10 })],
+    activos: new Map([[1, activo(1, 'fondo')]]), titulares: [RAMON], cierres: new Map([[1, { fecha: '2026-12-10', precio: 12 }]]) });
+  igual([r.fecha, r.provisional], ['2026-12-25', true], 'fecha'); igual(cierresDudosos(r).atrasados.length, 1, 'atrasados');
+});
+prueba('un traspaso a caballo del año sale como dinero en traspaso, no como posición', () => {
+  const ops = [
+    op({ fecha: '2023-01-01', tipo: 'compra', cantidad: 10, importe_eur: 1000 }),
+    op({ fecha: '2023-12-28', tipo: 'venta', cantidad: 10, importe_eur: 1500, motivo: 'traspaso', traspaso_id: 't9' }),
+    op({ fecha: '2024-01-03', tipo: 'compra', activo_id: 2, cantidad: 50, importe_eur: 1500, motivo: 'traspaso', traspaso_id: 't9' }),
+  ];
+  const r = informePosiciones({ anio: 2023, hoy: '2026-12-25', ops, activos: new Map([[1, activo(1, 'fondo')], [2, activo(2, 'fondo')]]), titulares: [RAMON], cierres: new Map() });
+  igual(r.grupos.length, 0, 'posiciones'); igual(r.enTraspaso.length, 1, 'traspasos'); cerca(r.enTraspaso[0].importe, 1500, 0.005, 'importe');
+});
+prueba('el PDF está bien formado: índice de objetos y número de páginas', () => {
+  const ops = Array.from({ length: 60 }, (_, i) => op({ fecha: '2023-01-01', tipo: 'compra', activo_id: i + 1, cantidad: 1, importe_eur: 100 }));
+  const r = informePosiciones({ anio: 2023, hoy: '2026-12-25', ops, activos: new Map(ops.map((o) => [o.activo_id, activo(o.activo_id, 'fondo')])), titulares: [RAMON], cierres: new Map() });
+  const s = Array.from(pdfInforme(r, '2026-12-25', () => ({ tit: 2, precio: 2 })), (c) => String.fromCharCode(c)).join('');
+  const xref = Number(/startxref\n(\d+)/.exec(s)![1]);
+  igual(s.slice(xref, xref + 4), 'xref', 'posición del índice');
+  s.slice(xref).split('\n').filter((l) => l.endsWith(' n ')).forEach((l, i) => {
+    const o = `${i + 1} 0 obj`; igual(s.substr(Number(l.slice(0, 10)), o.length), o, 'objeto');
+  });
+  const paginas = Number(/\/Count (\d+)/.exec(s)![1]);
+  igual(paginas > 1 && paginas === s.split('/Type /Page ').length - 1, true, 'páginas');
+});
+prueba('texto del PDF: anchos de Helvetica y reparto en líneas', () => {
+  cerca(anchoTexto('año €', 10), 25.02 + 0, 0.005, 'ancho');
+  igual(enLineas('uno dos tres', anchoTexto('uno dos', 9), 9), ['uno dos', 'tres'], 'líneas');
 });
 
 console.log('Fiscal');
