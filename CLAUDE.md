@@ -1,6 +1,6 @@
 # Sistema de inversión de Ramón — guía para Claude Code
 
-Este archivo se carga solo al abrir una sesión en `D:\Sistema Inversion`. Sirve para retomar el trabajo sin el historial de conversaciones anteriores. Mantenlo al día cuando cambie algo importante (versión, migraciones, procedimientos).
+Este archivo se carga solo al abrir una sesión en `/datos/Sistema Inversion` (Debian desde el 31-dic-2026; antes `D:\Sistema Inversion` en Windows). Sirve para retomar el trabajo sin el historial de conversaciones anteriores. Mantenlo al día cuando cambie algo importante (versión, migraciones, procedimientos).
 
 ## Cómo trabajar con Ramón
 
@@ -15,57 +15,59 @@ Este archivo se carga solo al abrir una sesión en `D:\Sistema Inversion`. Sirve
 
 1. **Sin herencias del Excel**: la app calcula todo ella misma. Importar el histórico a la base de datos está bien; copiar fórmulas o resultados del Excel al código, no.
 2. **Ningún dato personal en el código** (nombres, DNI, IBAN, direcciones, importes de sueldos). Los scripts de importación con datos personales van al scratchpad y se borran al terminar.
-3. **Documentos personales** (nóminas, rentas en `D:\Sistema Inversion\Rentas`): extraer solo las cifras necesarias filtrando el texto con un script; **no leer ni repetir** DNI, direcciones, IBAN, NSS ni la primera página de las rentas. A la base de datos solo van importes netos.
+3. **Documentos personales** (nóminas, rentas, si Ramón las aporta): extraer solo las cifras necesarias filtrando el texto con un script; **no leer ni repetir** DNI, direcciones, IBAN, NSS ni la primera página de las rentas. A la base de datos solo van importes netos.
 4. **Seguridad**: nunca escribir, copiar ni mostrar contraseñas, la clave secreta/service_role de Supabase ni la contraseña de la base de datos. Los inicios de sesión y códigos de verificación los hace Ramón. No automatizar el login de MyInvestor.
 5. Publicar fuera, crear cuentas, descargar o instalar algo: pedir permiso antes. Excepciones ya autorizadas: **desplegar la web en Cloudflare Pages** (proyecto existente) y **subir cada APK a Supabase Storage** tras compilar.
 
 ## La app: SIMon
 
-- Código: `app\movil` (Expo SDK 58, expo-router, React Native). Pantallas en `src/app` (desde v57 las de "Más" —patrimonio, rentabilidad, dividendos…— están en `src/app/(tabs)` como pestañas ocultas para que no desaparezca la barra inferior; el menú del cuarto botón está en `MENU` de `components/simon.tsx`), lógica en `src/lib`, componentes en `src/components` (`ui.tsx` tiene `Grafico`, `GraficoBarras`, `Tarjeta`, `Campo`, `Chips`…). Lee `app\movil\AGENTS.md` (Expo cambia mucho: consultar la documentación de la versión 58, no fiarse de la memoria).
-- Backend: Supabase, proyecto `ztcefurxnjvewjfpqvoi`. URL y clave **publicable** en `app\movil\.env` (la publicable puede ir en el cliente; la secreta nunca).
+- Código: `App/movil` (Expo SDK 58, expo-router, React Native). Pantallas en `src/app` (desde v57 las de "Más" —patrimonio, rentabilidad, dividendos…— están en `src/app/(tabs)` como pestañas ocultas para que no desaparezca la barra inferior; el menú del cuarto botón está en `MENU` de `components/simon.tsx`), lógica en `src/lib`, componentes en `src/components` (`ui.tsx` tiene `Grafico`, `GraficoBarras`, `Tarjeta`, `Campo`, `Chips`…). Lee `App/movil/AGENTS.md` (Expo cambia mucho: consultar la documentación de la versión 58, no fiarse de la memoria).
+- Backend: Supabase, proyecto `ztcefurxnjvewjfpqvoi`. URL y clave **publicable** en `App/movil/.env` (la publicable puede ir en el cliente; la secreta nunca).
 - Web: https://simon-cartera.pages.dev (Cloudflare Pages, proyecto `simon-cartera`), protegida con Cloudflare Access (código por correo). Ramón usa iPhone → la web es su app en el móvil; Android usa la APK.
 - Seguridad comprobada (dic-2026): RLS en las 27 tablas, todas las políticas exigen `es_miembro()` (tabla `usuarios_app`); registro de usuarios desactivado; bucket `apk` privado. Pendiente opcional: segundo factor (TOTP) en el login y sesión en SecureStore.
-- Versión actual: ver `app\movil\src\version.ts` (la escribe el script de compilación).
+- Versión actual: ver `App/movil/src/version.ts` (la escribe el script de compilación).
 
 ### Comprobaciones antes de dar algo por terminado
 
-Desde `app\movil`: `npx tsc --noEmit`, `npx expo lint` sin errores y `npm run pruebas` (pruebas de cálculos en `pruebas/`; todas deben salir bien).
+Desde `App/movil`: `npx tsc --noEmit`, `npx expo lint` sin errores y `npm run pruebas` (pruebas de cálculos en `pruebas/`; todas deben salir bien).
 
 ### Git
 
-- Repositorio local en `D:\Sistema Inversion` con remoto **privado** en GitHub (`ramongarrote-cmyk/simon`, rama `main`). Solo código y documentación: el `.gitignore` deja fuera Excel, PDF, `.env`, zips, APK y `Copias`.
+- Repositorio local en `/datos/Sistema Inversion` con remoto **privado** en GitHub (`ramongarrote-cmyk/simon`, rama `main`). Solo código y documentación: el `.gitignore` deja fuera Excel, PDF, `.env`, zips, APK y `Copias`.
 - Commit tras cada cambio y `git push`. Antes de cada commit, comprobar que no entra nada personal.
 
 ### Publicar una versión nueva (APK + web)
 
-Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY en `D:\b\android`; si pasa, `gradlew --stop` en `D:\b\android` y repetir).
+Siempre en este orden, y **nunca dos compilaciones a la vez** (el script lo impide).
 
-1. **APK** (PowerShell, en segundo plano, ~6-10 min):
-   ```powershell
-   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); & "D:\Sistema Inversion\app\compilar_android.ps1" -Nombre simon-vNN
+1. **APK** (en segundo plano):
+   ```bash
+   "/datos/Sistema Inversion/App/compilar_android.sh" simon-vNN
    ```
-   Escribe `src/version.ts`, compila una copia en `D:\b` (rutas largas), deja la APK en `app\apk`, la sube al bucket `apk` y borra la anterior. En la salida debe aparecer `Subida a Supabase: apk/simon-vNN.apk`. La app Android avisa sola de la versión nueva.
-2. **Web**, cuando `src/version.ts` ya diga vNN (para que web y APK lleven el mismo número), desde `app\movil`:
+   Escribe `src/version.ts`, compila una copia en `~/.cache/simon-compilacion` (sin espacios en la ruta), deja la APK en `App/apk`, la sube al bucket `apk` y borra la anterior. En la salida debe aparecer `Subida a Supabase: apk/simon-vNN.apk`. La app Android avisa sola de la versión nueva. Con un nombre que no sea `simon-vNN` (p. ej. `prueba`) solo compila: no cambia la versión ni sube nada.
+   Necesita el JDK 21 (`openjdk-21-jdk-headless`) y el SDK de Android en `~/Android/Sdk` (plataforma 37.0, build-tools 37.0.0, NDK 27.1.12297006 y CMake 3.31.6).
+2. **Web**, cuando `src/version.ts` ya diga vNN (para que web y APK lleven el mismo número), desde `App/movil`:
    ```bash
    rm -rf dist-web && npx expo export -p web --output-dir dist-web && cp public/_redirects dist-web/
    ```
-   Comprimir el **contenido** de `dist-web` (sin la carpeta) en `app\simon-web.zip` (con Python `zipfile` + `os.walk`; unos 52 ficheros).
+   Comprimir el **contenido** de `dist-web` (sin la carpeta) en `App/simon-web.zip` (con Python `zipfile` + `os.walk`; unos 52 ficheros).
 3. **Desplegar** con Claude in Chrome (sesión de Ramón en Cloudflare): Workers & Pages → simon-cartera → Create deployment (`https://dash.cloudflare.com/<cuenta>/pages/view/simon-cartera/deployments/new`), subir el zip en el input de archivo, esperar "52/52 files uploaded" y pulsar "Save and deploy". Comprobar en https://simon-cartera.pages.dev (la primera carga puede tardar; recargar).
 
 ### Base de datos
 
-- Migraciones numeradas en `app\supabase` (001 … 041). Cada cambio de esquema = un fichero nuevo `0NN_descripcion.sql`.
-- **Aplicarlas con `app\herramientas\migrar.ps1`** (desde `app\herramientas`: `powershell -ExecutionPolicy Bypass -File .\migrar.ps1 -Ver` para ver qué falta; sin `-Ver` pregunta y aplica, `-Si` sin preguntar). Aplica en las **dos** bases (Ramón y amigo) las que falten según la tabla `migraciones` de cada una.
-- **Copias de seguridad**: `app\herramientas\copia_seguridad.ps1` vuelca cada tabla de `public` de las dos bases a `D:\Sistema Inversion\Copias\aaaa-mm-dd\{ramon,amigo}\<tabla>.json` (guarda las 8 últimas; registro en `Copias\copias.log`). Programada cada domingo a las 11:00 (tarea "SIMon copia de seguridad").
-- Ejecutar SQL con la Supabase CLI (sesión ya iniciada) desde `app\herramientas`:
+- Migraciones numeradas en `App/supabase` (001 … 041). Cada cambio de esquema = un fichero nuevo `0NN_descripcion.sql`.
+- **Aplicarlas con `App/herramientas/migrar.py`**: `python3 migrar.py --ver` para ver qué falta; sin opciones pregunta y aplica, `--si` sin preguntar. Aplica en las **dos** bases (Ramón y amigo) las que falten según la tabla `migraciones` de cada una.
+- **Copias de seguridad**: `App/herramientas/copia_seguridad.py` vuelca cada tabla de `public` de las dos bases a `Copias/aaaa-mm-dd/{ramon,amigo}/<tabla>.json` (guarda las 8 últimas completas; registro en `Copias/copias.log`). Con `--comprobar` compara la última copia con las filas de Supabase. Programada cada domingo a las 11:00 con el temporizador de usuario `simon-copia.timer` (`~/.config/systemd/user`); si el equipo estaba apagado, se hace al iniciar sesión. Ver: `systemctl --user list-timers simon-copia.timer`.
+- Los `.ps1` son las versiones antiguas de Windows; en Linux se usan los `.py` y `.sh`.
+- Ejecutar SQL con la Supabase CLI (sesión ya iniciada) desde `App/herramientas`:
   ```bash
   npx supabase db query --remote --yes -f q.sql
   ```
-  Devuelve JSON con `rows`. Borrar los `.sql` temporales después. Rutas relativas (con `D:/` la CLI falla).
+  Devuelve JSON con `rows`. Borrar los `.sql` temporales después. Usar rutas relativas.
 - Tablas nuevas necesitan `GRANT` explícito a `authenticated` y política RLS con `(select es_miembro())`. Excepción: `seguridad` (040) no tiene permisos directos; solo se usa con sus funciones `security definer`.
 - Tablas principales: `activos`, `operaciones` (FIFO en `src/lib/fifo.ts`), `dividendos` (bruto, retención, líquido, moneda), `precios` (Yahoo/FT vía pg_cron + pg_net), `tipos_cambio`, `titulares` (1 Ramón, 2 Leo, 3 Ganancial), `plataformas`, `cuentas`, `objetivos`, `configuracion`.
 - Función clave: `patrimonio()` devuelve por fin de mes valor, aportado y flujo de lo invertido.
-- El histórico se importó del Excel `App\cuentas.xlsx` con `app\importar` (decisiones en `app\decisiones_importacion.md`).
+- El histórico se importó del Excel `cuentas.xlsx` con `App/importar` (decisiones en `App/decisiones_importacion.md`).
 
 ### Patrimonio neto (pantalla `src/app/patrimonio.tsx`)
 
@@ -96,9 +98,9 @@ Siempre en este orden, y **nunca dos compilaciones a la vez** (chocan con EBUSY 
 ## Instancia del amigo (dic-2026)
 
 - El amigo de Ramón (titular "Dani") tiene **su propia base de datos** en **su** Supabase (proyecto `ksgvaodluwwlsuhnuyto`), pero usa **la misma web** que Ramón: https://simon-cartera.pages.dev (desde v55).
-- Login multi-instancia (`src/lib/supabase.ts`): `EXPO_PUBLIC_SUPABASE_EXTRA="url|clave_publicable"` en `movil\.env`. Al entrar se prueba la base de Ramón y luego la del amigo; `supabase` es un proxy al cliente activo. Su correo está en la política de Cloudflare Access "Ramon y Dani".
-- **Nunca mezclar**: SQL de su base solo desde `app\herramientas_amigo` (CLI enlazada a su proyecto; Ramón es Developer de su organización); la de Ramón desde `app\herramientas`.
-- **Cada migración nueva hay que aplicarla también en su base**: `migrar.ps1` lo hace solo (usa `herramientas_amigo`).
+- Login multi-instancia (`src/lib/supabase.ts`): `EXPO_PUBLIC_SUPABASE_EXTRA="url|clave_publicable"` en `movil/.env`. Al entrar se prueba la base de Ramón y luego la del amigo; `supabase` es un proxy al cliente activo. Su correo está en la política de Cloudflare Access "Ramon y Dani".
+- **Nunca mezclar**: SQL de su base solo desde `App/herramientas_amigo` (CLI enlazada a su proyecto; Ramón es Developer de su organización); la de Ramón desde `App/herramientas`.
+- **Cada migración nueva hay que aplicarla también en su base**: `migrar.py` lo hace solo (usa `herramientas_amigo`).
 - Tras compilar la web, comprobar que `dist-web` lleva `ztcefurxnjvewjfpqvoi` y `ksgvaodluwwlsuhnuyto`.
 - Su web antigua (proyecto Pages `simon-inversiones` en su cuenta de Cloudflare) ya no se usa.
 

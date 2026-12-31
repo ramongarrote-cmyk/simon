@@ -36,19 +36,24 @@ def log(texto):
         f.write(linea + "\n")
 
 
-def consulta(carpeta, sql):
-    """Ejecuta el SQL en la base enlazada a esa carpeta y devuelve las filas."""
-    with tempfile.NamedTemporaryFile("w", dir=carpeta, prefix="q_copia_", suffix=".sql", encoding="utf-8") as f:
+def ejecutar(carpeta, sql, solo_leer=False):
+    """Ejecuta el SQL en la base enlazada a esa carpeta y devuelve la salida de la CLI."""
+    with tempfile.NamedTemporaryFile("w", dir=carpeta, prefix="q_tmp_", suffix=".sql", encoding="utf-8") as f:
         f.write(sql)
         f.flush()
         # --agent no -o json: sin esto la CLI cambia de formato segun quien la llame
         r = subprocess.run(
-            [str(CLI), "db", "query", "--remote", "--read-only", "--yes", "--agent", "no", "-o", "json",
-             "-f", Path(f.name).name],
+            [str(CLI), "db", "query", "--remote", *(["--read-only"] if solo_leer else []), "--yes",
+             "--agent", "no", "-o", "json", "-f", Path(f.name).name],
             cwd=carpeta, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=600)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip()[-800:])
-    filas = json.loads(r.stdout)
+    return r.stdout
+
+
+def consulta(carpeta, sql):
+    """Consulta de solo lectura: devuelve las filas."""
+    filas = json.loads(ejecutar(carpeta, sql, solo_leer=True))
     if not isinstance(filas, list):
         raise RuntimeError("La CLI no ha devuelto una lista de filas")
     return filas

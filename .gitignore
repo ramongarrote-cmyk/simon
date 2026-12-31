@@ -20,6 +20,7 @@
 !/App/amigo/
 !/App/importar/
 !/App/compilar_android.ps1
+!/App/compilar_android.sh
 !/App/decisiones_importacion.md
 
 # --- Claves y configuracion local (nunca)
